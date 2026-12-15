@@ -4,23 +4,53 @@ config(); // .env varsa yükle, yoksa Railway env değişkenlerini kullan
 import express from "express";
 import cors from "cors";
 import crypto from "crypto";
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
 import { supabase } from "./supabase.js";
+import { pool } from "./db.js";
+import { loginHandler, requireAuth } from "./auth.js";
 import { sendText, sendMedia, parseIncoming, getMediaInfo, downloadMedia, sendTypingIndicator } from "./whatsapp.js";
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
 import ExcelJS from "exceljs";
 import multer from "multer";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const IS_PROD = process.env.NODE_ENV === "production";
+
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
-const MEDIA_BUCKET = "media";
+
+// Yüklenen medya dosyaları sunucu diskinde tutulur ve /medya altında yayınlanır.
+// WhatsApp medyayı bağlantıdan indirdiği için adres herkese açık olmalıdır.
+const MEDIA_DIR = process.env.MEDIA_DIR || path.join(__dirname, "../data/media");
+fs.mkdirSync(MEDIA_DIR, { recursive: true });
+const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, "");
+
+// Üretimde webhook imza doğrulaması zorunlu: anahtar yoksa sistem hiç başlamaz.
+for (const key of ["DATABASE_URL", "AUTH_SECRET", ...(IS_PROD ? ["WHATSAPP_APP_SECRET", "PUBLIC_URL"] : [])]) {
+  if (!process.env[key]) {
+    console.error(`HATA: ${key} ortam değişkeni tanımlı değil. Sistem başlatılmadı.`);
+    process.exit(1);
+  }
+}
 
 const app = express();
+app.set("trust proxy", 1); // Caddy arkasında gerçek istemci IP'si için
+app.disable("x-powered-by");
 app.use(express.json({
+  limit: "2mb",
   verify: (req, _res, buf) => { req.rawBody = buf; },
 }));
+
+// Panel aynı adresten sunulduğu için normalde CORS gerekmez. İzin verilen tek
+// ek kaynaklar: Android uygulaması (Capacitor) ve PANEL_ORIGIN'de listelenenler.
+const ALLOWED_ORIGINS = new Set([
+  "https://localhost", "capacitor://localhost", "http://localhost",
+  ...(process.env.PANEL_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean),
+]);
 app.use(cors({
-  origin: (origin, cb) => cb(null, true),
-  credentials: true,
+  origin: (origin, cb) => cb(null, !origin || ALLOWED_ORIGINS.has(origin)),
 }));
 
 // "Click to WhatsApp" reklamından geldiyse referral bilgisine göre mecrayı belirle
@@ -68,7 +98,17 @@ async function applyAnalysis(lead, analysis) {
 }
 
 // ---------- Sağlık kontrolü ----------
-app.get("/health", (_req, res) => res.json({ ok: true, ts: Date.now() }));
+app.get("/health", async (_req, res) => {
+  try {
+    await pool.query("SELECT 1");
+    res.json({ ok: true, db: true, ts: Date.now() });
+  } catch {
+    res.status(503).json({ ok: false, db: false, ts: Date.now() });
+  }
+});
+
+// Medya dosyaları (WhatsApp'ın indirebilmesi için herkese açık)
+app.use("/medya", express.static(MEDIA_DIR, { index: false, dotfiles: "deny", maxAge: "7d" }));
 
 // ============================================================
 // WHATSAPP WEBHOOK
@@ -86,10 +126,11 @@ app.get("/webhook", (req, res) => {
 });
 
 // Meta'dan gelen isteğin imzasını doğrula (X-Hub-Signature-256).
-// WHATSAPP_APP_SECRET tanımlı değilse kontrol atlanır (geliştirme ortamı).
+// WHATSAPP_APP_SECRET yalnızca geliştirme ortamında boş bırakılabilir;
+// üretimde sistem bu anahtar olmadan başlamaz (yukarıdaki kontrol).
 function verifyMetaSignature(req) {
   const appSecret = process.env.WHATSAPP_APP_SECRET;
-  if (!appSecret) return true;
+  if (!appSecret) return !IS_PROD;
   const signature = req.get("X-Hub-Signature-256");
   if (!signature || !req.rawBody) return false;
   const expected = "sha256=" + crypto
@@ -186,6 +227,20 @@ app.post("/webhook", async (req, res) => {
 // ============================================================
 // PANEL API
 // ============================================================
+
+// Giriş — oturum gerektirmeyen tek API ucu
+app.post("/api/auth/login", (req, res) => loginHandler(req, res).catch((e) => {
+  console.error("Giriş hatası:", e.message);
+  res.status(500).json({ error: "Giriş sırasında hata oluştu." });
+}));
+
+// Bundan sonraki tüm /api uçları oturum ister
+app.use("/api", (req, res, next) => requireAuth(req, res, next).catch((e) => {
+  console.error("Oturum kontrol hatası:", e.message);
+  res.status(500).json({ error: "Oturum kontrol edilemedi." });
+}));
+
+app.get("/api/auth/me", (req, res) => res.json({ operator: req.operator }));
 
 // Görüşme listesi (filtreler: campus, stage, since)
 app.get("/api/leads", async (req, res) => {
@@ -372,18 +427,19 @@ app.post("/api/media/upload", upload.single("file"), async (req, res) => {
   const { name, type } = req.body;
   if (!name || !type) return res.status(400).json({ error: "name ve type zorunlu" });
 
-  const ext = req.file.originalname.includes(".") ? req.file.originalname.split(".").pop() : "";
-  const path = `${Date.now()}-${Math.random().toString(36).slice(2)}${ext ? "." + ext : ""}`;
+  const rawExt = req.file.originalname.includes(".") ? req.file.originalname.split(".").pop() : "";
+  const ext = rawExt.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 8);
+  const fileName = `${Date.now()}-${crypto.randomBytes(6).toString("hex")}${ext ? "." + ext : ""}`;
 
-  const { error: upErr } = await supabase.storage
-    .from(MEDIA_BUCKET)
-    .upload(path, req.file.buffer, { contentType: req.file.mimetype });
-  if (upErr) return res.status(500).json({ error: upErr.message });
-
-  const { data: pub } = supabase.storage.from(MEDIA_BUCKET).getPublicUrl(path);
+  try {
+    await fs.promises.writeFile(path.join(MEDIA_DIR, fileName), req.file.buffer);
+  } catch (e) {
+    return res.status(500).json({ error: "Dosya kaydedilemedi: " + e.message });
+  }
+  const publicUrl = `${PUBLIC_URL}/medya/${fileName}`;
 
   const { data, error } = await supabase
-    .from("media").insert({ name, type, storage_url: pub.publicUrl }).select().single();
+    .from("media").insert({ name, type, storage_url: publicUrl }).select().single();
   if (error) return res.status(500).json({ error: error.message });
   res.json(data);
 });
@@ -627,7 +683,11 @@ async function checkFollowUps() {
   }
 }
 
-setInterval(checkFollowUps, 10 * 60 * 1000);
+// Zamanlanmış işler (veliye otomatik mesaj gönderir). Taşıma sırasında eski
+// sistemle birlikte çift mesaj gitmemesi için BACKGROUND_JOBS=off ile kapatılabilir.
+const JOBS_ON = process.env.BACKGROUND_JOBS !== "off";
+if (!JOBS_ON) console.warn("Zamanlanmış işler KAPALI (BACKGROUND_JOBS=off): hatırlatma mesajları gönderilmeyecek.");
+if (JOBS_ON) setInterval(checkFollowUps, 10 * 60 * 1000);
 
 // ============================================================
 // RANDEVU HATIRLATMA OTOMASYONU
@@ -679,7 +739,20 @@ async function checkAppointmentReminders() {
   }
 }
 
-setInterval(checkAppointmentReminders, 30 * 60 * 1000);
+if (JOBS_ON) setInterval(checkAppointmentReminders, 30 * 60 * 1000);
+
+// ============================================================
+// PANEL (statik dosyalar) — panel ve API aynı adresten sunulur
+// ============================================================
+const PANEL_DIST = process.env.PANEL_DIST || path.join(__dirname, "../../panel/dist");
+if (fs.existsSync(path.join(PANEL_DIST, "index.html"))) {
+  app.use(express.static(PANEL_DIST, { index: false, maxAge: "1h" }));
+  app.get(/^\/(?!api\/|webhook|medya\/|health).*/, (_req, res) => {
+    res.sendFile(path.join(PANEL_DIST, "index.html"));
+  });
+} else {
+  console.warn(`Panel derlemesi bulunamadı (${PANEL_DIST}); yalnızca API çalışıyor.`);
+}
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, "0.0.0.0", () => console.log(`Backend çalışıyor: port ${PORT}`));

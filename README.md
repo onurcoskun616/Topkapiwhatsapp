@@ -4,6 +4,10 @@ WhatsApp üzerinden gelen veli görüşmelerini operatörlerin tek panelden yön
 yapay zekânın görüşmeleri analiz edip yanıt taslağı ürettiği ve tüm sürecin
 raporlandığı kayıt yönetim sistemi.
 
+> **Canlı sistem artık okulun kendi sunucusunda çalışır** (Railway/Vercel/Supabase
+> yerine Docker + PostgreSQL). Kurulum ve taşıma adımları: [`deploy/KURULUM.md`](deploy/KURULUM.md).
+> Aşağıdaki Supabase/Railway anlatımı eski kurulumu anlatır.
+
 > **Claude Code ile çalışıyorsanız:** Önce `CLAUDE.md` dosyasını okuyun. Tüm proje
 > bağlamı, mimari ve adım adım kurulum yol haritası oradadır.
 

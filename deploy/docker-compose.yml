@@ -1,0 +1,35 @@
+# VPS kurulumu: /opt/topkapi-whatsapp/deploy klasöründen çalıştırılır.
+#   docker compose up -d --build
+#
+# Container, mevcut "topkapi-qr_default" ağına bağlanır. Böylece:
+#  - Caddy (topkapi-qr-caddy-1) bu servise "topkapi-whatsapp:3000" adıyla ulaşır
+#  - Servis PostgreSQL'e (topkapi-qr-db-1) ağ içinden bağlanır
+# Dışarıya hiçbir port açılmaz; tüm trafik Caddy üzerinden gelir.
+
+services:
+  whatsapp:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: topkapi-whatsapp:latest
+    container_name: topkapi-whatsapp
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - whatsapp-medya:/data/media
+    networks:
+      - topkapi-qr_default
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  whatsapp-medya:
+    name: topkapi-whatsapp-medya
+
+networks:
+  topkapi-qr_default:
+    external: true

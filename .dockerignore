@@ -1,0 +1,10 @@
+**/node_modules
+**/.env
+**/.env.*
+!**/.env.example
+**/dist
+**/data
+.git
+panel/android
+panel-mevcut.jsx
+*.log

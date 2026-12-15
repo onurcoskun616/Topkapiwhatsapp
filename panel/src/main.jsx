@@ -1,6 +1,6 @@
 
 import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
-import { api } from "./api.js";
+import { api, auth } from "./api.js";
 import ReactDOM from "react-dom/client";
 
 const PATHS = {
@@ -251,7 +251,7 @@ function normalizeLead(lead, messages = []) {
 }
 
 // ===================== APP =====================
-function App() {
+function App({ onLogout }) {
   const [tab, setTab] = useState("inbox");
   const [convos, setConvos] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -355,6 +355,7 @@ function App() {
           </div>
           <button onClick={() => setTab("inbox")} style={tab==="inbox"?S.tabA:S.tab}><I n="inbox" size={15}/> <span className="hide-sm">Gelen Kutusu</span></button>
           <button onClick={() => setTab("reports")} style={tab==="reports"?S.tabA:S.tab}><I n="bars" size={15}/> <span className="hide-sm">Raporlar</span></button>
+          <button onClick={onLogout} style={S.tab} title="Oturumu kapat">Çıkış</button>
         </div>
       </header>
       {loading
@@ -995,6 +996,7 @@ function Kpi({ i, l, v, c }) {
 
 // ===================== STİLLER =====================
 const S = {
+  loginInput: { background:"#0f1729", border:"1px solid #1e293b", borderRadius:9, padding:"10px 12px", color:"#e2e8f0", fontSize:13.5, outline:"none", fontFamily:"inherit" },
   app: { background:"#070b14", color:"#e2e8f0", minHeight:"100vh", display:"flex", flexDirection:"column" },
   topbar: { display:"flex", justifyContent:"space-between", alignItems:"center", padding:"11px 16px", background:"#0a1020", borderBottom:"1px solid #1e293b", position:"sticky", top:0, zIndex:30 },
   brandMark: { width:36, height:36, borderRadius:10, background:"linear-gradient(135deg,#c8a14a,#8a6d2f)", display:"grid", placeItems:"center", fontWeight:900, fontSize:18, color:"#0a1020" },
@@ -1070,4 +1072,38 @@ const S = {
   note: { marginTop:18, padding:14, background:"#0f1729", borderRadius:10, fontSize:12, color:"#94a3b8", lineHeight:1.6 },
 };
 
-ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+// ---------- Oturum ----------
+function Login({ onLogin }) {
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(e) {
+    e.preventDefault();
+    setErr(""); setBusy(true);
+    try { onLogin(await auth.login(email, password)); }
+    catch (ex) { setErr(ex.message); }
+    finally { setBusy(false); }
+  }
+  return (
+    <div style={{ ...S.app, alignItems:"center", justifyContent:"center", padding:16 }}>
+      <form onSubmit={submit} style={{ width:"100%", maxWidth:340, background:"#0a1020", border:"1px solid #1e293b", borderRadius:14, padding:24, display:"flex", flexDirection:"column", gap:12 }}>
+        <div style={{ fontWeight:800, fontSize:16, color:"#fff" }}>Topkapı · WhatsApp Merkezi</div>
+        <div style={{ fontSize:12.5, color:"#94a3b8", marginBottom:4 }}>Devam etmek için giriş yapın.</div>
+        <input type="email" autoComplete="username" required placeholder="E-posta" value={email} onChange={(e)=>setEmail(e.target.value)} style={S.loginInput}/>
+        <input type="password" autoComplete="current-password" required placeholder="Şifre" value={password} onChange={(e)=>setPassword(e.target.value)} style={S.loginInput}/>
+        {err && <div style={{ fontSize:12.5, color:"#f87171" }}>{err}</div>}
+        <button type="submit" disabled={busy} style={{ ...S.tabA, justifyContent:"center", padding:"10px 13px", opacity: busy ? 0.6 : 1 }}>{busy ? "Giriş yapılıyor…" : "Giriş yap"}</button>
+      </form>
+    </div>
+  );
+}
+
+function Root() {
+  const [loggedIn, setLoggedIn] = useState(!!auth.token);
+  useEffect(() => { auth.onUnauthorized(() => setLoggedIn(false)); }, []);
+  if (!loggedIn) return <Login onLogin={() => setLoggedIn(true)}/>;
+  return <App onLogout={() => { auth.clear(); setLoggedIn(false); }}/>;
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<Root />);
