@@ -11,9 +11,12 @@ veliler hiçbir kesinti yaşamaz.
 | Veritabanı | Supabase | Sunucudaki PostgreSQL → `topkapi_whatsapp` veritabanı |
 | Medya dosyaları | Supabase Storage | `topkapi-whatsapp-medya` Docker volume'u |
 
-> Komutlarda `<ADRES>` gördüğün yere sistemin adresini yaz. Alan adı hazır
-> değilse geçici olarak `whatsapp.167-233-141-20.sslip.io` kullan (DNS ayarı
-> gerektirmez, SSL sertifikası yine otomatik alınır).
+> Komutlarda `<ADRES>` gördüğün yere **`chat.topkapiokullari.com`** yaz.
+>
+> **DNS ön koşulu:** `chat` için `167.233.141.20` adresine giden bir **A kaydı**
+> oluştur. Cloudflare kullanılıyorsa kaydın **proxy'si kapalı (gri bulut, "DNS only")**
+> olsun; Caddy SSL sertifikasını kendisi alır. Kontrol:
+> `dig +short chat.topkapiokullari.com` → `167.233.141.20`
 
 ---
 
