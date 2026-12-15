@@ -10,6 +10,7 @@ import { fileURLToPath } from "url";
 import { supabase } from "./supabase.js";
 import { pool } from "./db.js";
 import { loginHandler, requireAuth } from "./auth.js";
+import { ayarlariBaslat, ayarDurumu, crmAyarlariAktifMi } from "./ayarlar.js";
 import { sendText, sendMedia, parseIncoming, getMediaInfo, downloadMedia, sendTypingIndicator } from "./whatsapp.js";
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
@@ -27,12 +28,21 @@ const MEDIA_DIR = process.env.MEDIA_DIR || path.join(__dirname, "../data/media")
 fs.mkdirSync(MEDIA_DIR, { recursive: true });
 const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/$/, "");
 
-// Üretimde webhook imza doğrulaması zorunlu: anahtar yoksa sistem hiç başlamaz.
-for (const key of ["DATABASE_URL", "AUTH_SECRET", ...(IS_PROD ? ["WHATSAPP_APP_SECRET", "PUBLIC_URL"] : [])]) {
+// Zorunlu ayarlar. WhatsApp/OpenAI anahtarları CRM'den (Entegrasyonlar sayfası)
+// ya da .env'den gelir; üretimde ikisinden biri mutlaka tanımlı olmalı.
+for (const key of ["DATABASE_URL", "AUTH_SECRET", ...(IS_PROD ? ["PUBLIC_URL"] : [])]) {
   if (!process.env[key]) {
     console.error(`HATA: ${key} ortam değişkeni tanımlı değil. Sistem başlatılmadı.`);
     process.exit(1);
   }
+}
+if (IS_PROD && !crmAyarlariAktifMi() && !process.env.WHATSAPP_APP_SECRET) {
+  console.error("HATA: CRM_URL + CRM_BOT_ANAHTARI ya da WHATSAPP_APP_SECRET tanımlı değil. Sistem başlatılmadı.");
+  process.exit(1);
+}
+await ayarlariBaslat();
+if (IS_PROD && !process.env.WHATSAPP_APP_SECRET) {
+  console.error("UYARI: Meta App Secret henüz yok; CRM Entegrasyonlar sayfasından girilene kadar webhook istekleri reddedilecek.");
 }
 
 const app = express();
@@ -101,7 +111,7 @@ async function applyAnalysis(lead, analysis) {
 app.get("/health", async (_req, res) => {
   try {
     await pool.query("SELECT 1");
-    res.json({ ok: true, db: true, ts: Date.now() });
+    res.json({ ok: true, db: true, ayarlar: ayarDurumu(), ts: Date.now() });
   } catch {
     res.status(503).json({ ok: false, db: false, ts: Date.now() });
   }
@@ -119,7 +129,7 @@ app.get("/webhook", (req, res) => {
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
-  if (mode === "subscribe" && token === process.env.WHATSAPP_VERIFY_TOKEN) {
+  if (mode === "subscribe" && process.env.WHATSAPP_VERIFY_TOKEN && token === process.env.WHATSAPP_VERIFY_TOKEN) {
     return res.status(200).send(challenge);
   }
   res.sendStatus(403);
@@ -127,7 +137,7 @@ app.get("/webhook", (req, res) => {
 
 // Meta'dan gelen isteğin imzasını doğrula (X-Hub-Signature-256).
 // WHATSAPP_APP_SECRET yalnızca geliştirme ortamında boş bırakılabilir;
-// üretimde sistem bu anahtar olmadan başlamaz (yukarıdaki kontrol).
+// üretimde anahtar yoksa (CRM'den henüz gelmediyse) tüm istekler reddedilir.
 function verifyMetaSignature(req) {
   const appSecret = process.env.WHATSAPP_APP_SECRET;
   if (!appSecret) return !IS_PROD;

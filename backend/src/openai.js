@@ -4,12 +4,18 @@ import path from "path";
 import { fileURLToPath } from "url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// Anahtar ve model CRM'den çalışma sırasında değişebildiği için her çağrıda okunur.
 let _openai = null;
+let _openaiKey = null;
 function getClient() {
-  if (!_openai) _openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY || "placeholder" });
+  const key = process.env.OPENAI_API_KEY || "placeholder";
+  if (!_openai || key !== _openaiKey) {
+    _openai = new OpenAI({ apiKey: key });
+    _openaiKey = key;
+  }
   return _openai;
 }
-const MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
+const model = () => process.env.OPENAI_MODEL || "gpt-4o-mini";
 
 let SYSTEM_PROMPT = "";
 try {
@@ -29,7 +35,7 @@ function toTranscript(messages) {
 export async function analyzeConversation(messages) {
   const transcript = toTranscript(messages);
   const completion = await getClient().chat.completions.create({
-    model: MODEL,
+    model: model(),
     temperature: 0.2,
     response_format: { type: "json_object" },
     messages: [
@@ -69,7 +75,7 @@ export async function generateFollowUp(messages) {
     content: m.body,
   }));
   const completion = await getClient().chat.completions.create({
-    model: MODEL,
+    model: model(),
     temperature: 0.6,
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
@@ -95,7 +101,7 @@ export async function generateAppointmentReminder(messages, { adSoyad, campus, s
     content: m.body,
   }));
   const completion = await getClient().chat.completions.create({
-    model: MODEL,
+    model: model(),
     temperature: 0.7,
     messages: [
       { role: "system", content: SYSTEM_PROMPT },
@@ -122,7 +128,7 @@ export async function generateReply(messages) {
     content: m.body,
   }));
   const completion = await getClient().chat.completions.create({
-    model: MODEL,
+    model: model(),
     temperature: 0.5,
     messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
   });

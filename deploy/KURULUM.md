@@ -55,21 +55,36 @@ Ekrandaki şifreyi bir sonraki adımda `.env` dosyasına yazacaksın.
 
 ## 3. Ayar dosyasını doldur
 
+Veritabanı şifresi ve oturum anahtarı ekrana yazdırılmadan dosyaya konur:
+
 ```bash
-cd /opt/topkapi-whatsapp/deploy
-cp .env.example .env
-echo "AUTH_SECRET için: $(openssl rand -hex 32)"
-nano .env
+WA_DB_PW=$(openssl rand -hex 16)
+docker exec -i topkapi-qr-db-1 sh -c 'psql -U "$POSTGRES_USER" -d postgres' <<SQL
+ALTER USER whatsapp_user WITH PASSWORD '$WA_DB_PW';
+SQL
+cd /opt/topkapi-whatsapp/deploy && cp .env.example .env && chmod 600 .env
+sed -i "s|SIFRE|$WA_DB_PW|; s|^AUTH_SECRET=.*|AUTH_SECRET=$(openssl rand -hex 32)|" .env
+unset WA_DB_PW
 ```
 
-- `PUBLIC_URL` → `https://<ADRES>`
-- `AUTH_SECRET` → yukarıda üretilen değer
-- `DATABASE_URL` → `SIFRE` yerine 2. adımdaki şifre
-- `WHATSAPP_*`, `OPENAI_*` → **Railway → servis → Variables** sekmesindeki değerlerin aynısı
-- `WHATSAPP_APP_SECRET` → Meta uygulaması → **Ayarlar → Temel → App Secret** (zorunlu; boşsa sistem başlamaz)
-- `BACKGROUND_JOBS=off` olarak **kalsın** (8. adımda açılacak)
+**WhatsApp ve OpenAI anahtarları CRM'den girilir** (sunucuya yazılmaz):
 
-Kaydet: `Ctrl+O`, `Enter`, `Ctrl+X`. Dosyayı yalnızca root okusun: `chmod 600 .env`
+1. CRM → **Entegrasyonlar** → **WhatsApp Merkezi (Bot) Bağlantı Ayarları** kartı
+   (yalnızca müdür ve sistem yöneticisi görür). Railway → servis → **Variables**
+   sekmesindeki değerleri ve Meta → **App settings → Basic → App secret** değerini gir → **Kaydet**.
+2. Aynı kartta **Bot Bağlantı Anahtarı → Anahtar Oluştur**. Anahtar bir kez gösterilir.
+3. Sunucuda CRM adresini ve bu anahtarı ayar dosyasına gir (anahtar ekranda görünmez):
+
+```bash
+cd /opt/topkapi-whatsapp/deploy
+CRM_DOMAIN=$(docker exec topkapi-qr-caddy-1 printenv CRM_DOMAIN); echo "CRM adresi: https://$CRM_DOMAIN"
+sed -i "s|^CRM_URL=.*|CRM_URL=https://$CRM_DOMAIN|" .env
+read -rs -p "Bot bağlantı anahtarı: " K; echo
+grep -v "^CRM_BOT_ANAHTARI=" .env > .env.tmp && printf 'CRM_BOT_ANAHTARI=%s\n' "$K" >> .env.tmp && mv .env.tmp .env && chmod 600 .env; unset K
+grep -E "^(PUBLIC_URL|CRM_URL|CRM_BOT_ANAHTARI|AUTH_SECRET|BACKGROUND_JOBS)=" .env | sed -E 's/^(CRM_BOT_ANAHTARI|AUTH_SECRET)=.+/\1=(dolu)/'
+```
+
+`BACKGROUND_JOBS=off` olarak **kalsın** (8. adımda açılacak).
 
 ## 4. Sistemi başlat
 
@@ -79,7 +94,8 @@ docker compose up -d --build
 docker logs --tail 20 topkapi-whatsapp
 ```
 
-Logda `Backend çalışıyor: port 3000` ve `Zamanlanmış işler KAPALI` görünmeli.
+Logda şunlar görünmeli: `CRM ayarları alındı, güncellenen: WHATSAPP_TOKEN, ...`,
+`Zamanlanmış işler KAPALI` ve `Backend çalışıyor: port 3000`.
 
 ## 5. Caddy'ye adresi ekle
 
@@ -109,7 +125,8 @@ docker exec topkapi-qr-caddy-1 caddy validate --config /etc/caddy/Caddyfile --ad
   && docker exec topkapi-qr-caddy-1 caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
 ```
 
-Kontrol: `curl -s https://<ADRES>/health` → `{"ok":true,"db":true,...}`
+Kontrol: `curl -s https://<ADRES>/health` → `"ok":true,"db":true` ve `"ayarlar"` altında
+`"whatsapp":true,"imza_dogrulama":true,"openai":true` (değerler değil, yalnızca var/yok bilgisi).
 
 ## 6. Supabase verisini kopyala
 
@@ -165,7 +182,7 @@ Sakin bir saatte, sırayla:
 
 1. **Meta** → developers.facebook.com → uygulama → **WhatsApp → Configuration → Webhook → Edit**
    - Callback URL: `https://<ADRES>/webhook`
-   - Verify token: `.env`'deki `WHATSAPP_VERIFY_TOKEN` ile aynı → **Verify and save**
+   - Verify token: CRM'deki kartta girilen **Webhook Verify Token** ile aynı → **Verify and save**
 2. **Railway** → servis → **Settings → Remove / Stop deployment** (eski sistemin
    hatırlatma mesajı göndermeye devam etmemesi için şart).
 3. Aradaki birkaç dakikada eski sisteme düşen mesajları al: **6. adımdaki
