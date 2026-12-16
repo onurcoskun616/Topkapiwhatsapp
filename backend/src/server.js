@@ -661,6 +661,10 @@ async function checkFollowUps() {
     const lastMsg = msgs[msgs.length - 1];
     if (lastMsg.direction !== "out") continue;
     if (new Date(lastMsg.created_at) > new Date(cutoff)) continue;
+    // WhatsApp serbest mesajı yalnızca velinin son mesajından sonraki 24 saat içinde
+    // kabul eder; ayrıca taşınan eski görüşmelere toplu hatırlatma gitmesin diye
+    // 22 saatten eski konuşmalar atlanır.
+    if (new Date(lastMsg.created_at) < new Date(Date.now() - 22 * 60 * 60 * 1000)) continue;
 
     // Son veli mesajından sonra zaten 1 veya daha fazla "out" mesaj
     // gönderildiyse (ör. randevu hatırlatması), tekrar hatırlatma gönderme.
