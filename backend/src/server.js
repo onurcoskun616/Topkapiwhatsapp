@@ -497,7 +497,7 @@ app.delete("/api/media/:id", async (req, res) => {
 app.get("/api/reports", async (req, res) => {
   const period = req.query.period || "Haftalık";
   const since = new Date();
-  if (period === "Günlük") since.setHours(0, 0, 0, 0);
+  if (period === "Günlük") since.setTime(trGunBaslangici(trBugun()).getTime()); // Türkiye saatiyle bugün 00:00
   else if (period === "Haftalık") since.setDate(since.getDate() - 7);
   else if (period === "Aylık") since.setDate(since.getDate() - 30);
   else since.setDate(since.getDate() - 365);
@@ -588,28 +588,41 @@ app.get("/api/reports", async (req, res) => {
 // Excel raporu: tüm görüşmeler (telefon, veli/öğrenci adı, ilçe, kampüs,
 // aşama, randevu tarihi, AI analiz, kayıt tahmini vb.)
 // Tarih aralığı ?from=YYYY-MM-DD&to=YYYY-MM-DD veya ?period=Günlük|Haftalık|Aylık|Yıllık
+// Tarihler Türkiye saatine göre yorumlanır (sunucu UTC çalışır; Türkiye UTC+3, yaz saati yok).
+const TR_TZ = "Europe/Istanbul";
+const GUN_RE = /^\d{4}-\d{2}-\d{2}$/;
+function trGunBaslangici(gun) { return new Date(`${gun}T00:00:00.000+03:00`); }
+function trGunBitisi(gun) { return new Date(`${gun}T23:59:59.999+03:00`); }
+function trBugun() { return new Date().toLocaleDateString("sv-SE", { timeZone: TR_TZ }); } // YYYY-AA-GG
+function trTarihSaat(d) { return d ? new Date(d).toLocaleString("tr-TR", { timeZone: TR_TZ }) : ""; }
+
 app.get("/api/export/leads", async (req, res) => {
-  const { from, to, period } = req.query;
-  let since, until;
+  let { from, to, period } = req.query;
+  if ((from && !GUN_RE.test(from)) || (to && !GUN_RE.test(to))) {
+    return res.status(400).json({ error: "Tarih YYYY-AA-GG biçiminde olmalı." });
+  }
+  if (from && to && from > to) [from, to] = [to, from]; // ters girilen aralığı düzelt
+  let since, until, etiket;
   if (from || to) {
-    since = from ? new Date(from) : new Date(0);
-    until = to ? new Date(to) : new Date();
-    until.setHours(23, 59, 59, 999);
+    since = from ? trGunBaslangici(from) : new Date(0);
+    until = to ? trGunBitisi(to) : new Date();
+    etiket = `${from || "baslangic"}_${to || trBugun()}`;
   } else {
     until = new Date();
-    since = new Date();
-    if (period === "Günlük") since.setHours(0, 0, 0, 0);
-    else if (period === "Aylık") since.setMonth(since.getMonth() - 1);
-    else if (period === "Yıllık") since.setFullYear(since.getFullYear() - 1);
-    else since.setDate(since.getDate() - 7); // Haftalık (varsayılan)
+    since = trGunBaslangici(trBugun());
+    if (period === "Aylık") since.setDate(since.getDate() - 30);
+    else if (period === "Yıllık") since.setDate(since.getDate() - 365);
+    else if (period !== "Günlük") since.setDate(since.getDate() - 7); // Haftalık (varsayılan)
+    etiket = `${(period || "Haftalık").toLowerCase()}_${trBugun()}`;
   }
 
+  // Görüşme başlangıç tarihine göre filtrelenir (raporlar ve Excel'deki sütunla aynı alan)
   const { data: leads, error } = await supabase
     .from("leads")
     .select("*, appointments(scheduled_at)")
-    .gte("created_at", since.toISOString())
-    .lte("created_at", until.toISOString())
-    .order("created_at", { ascending: false });
+    .gte("started_at", since.toISOString())
+    .lte("started_at", until.toISOString())
+    .order("started_at", { ascending: false });
   if (error) return res.status(500).json({ error: error.message });
 
   const wb = new ExcelJS.Workbook();
@@ -644,15 +657,16 @@ app.get("/api/export/leads", async (req, res) => {
       department: l.department || "",
       grade: l.grade || "",
       stage: stageLabels[l.stage] || l.stage || "",
-      appointment: lastAppt ? new Date(lastAppt).toLocaleString("tr-TR") : "",
+      appointment: trTarihSaat(lastAppt),
       ai_summary: l.ai_summary || "",
       ai_score: l.ai_score ?? "",
-      started_at: l.started_at ? new Date(l.started_at).toLocaleString("tr-TR") : "",
+      started_at: trTarihSaat(l.started_at),
     });
   }
 
   res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-  res.setHeader("Content-Disposition", `attachment; filename="gorusmeler.xlsx"`);
+  const dosya = `gorusmeler_${etiket}.xlsx`.normalize("NFD").replace(/[^\w.-]/g, "");
+  res.setHeader("Content-Disposition", `attachment; filename="${dosya}"`);
   await wb.xlsx.write(res);
   res.end();
 });

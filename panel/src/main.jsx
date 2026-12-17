@@ -367,7 +367,7 @@ function App({ onLogout }) {
           ? <Inboxer convos={convos} update={update} setConvos={setConvos} activeId={activeId} setActiveId={setActiveId} isMobile={isMobile}/>
           : tab==="hatirlatma"
             ? <Hatirlatmalar onAc={(id)=>{ setActiveId(id); setTab("inbox"); }}/>
-            : <Reports/>}
+            : <div style={{ flex:1, minHeight:0, overflowY:"auto" }}><Reports/></div>}
     </div>
   );
 }
@@ -529,7 +529,9 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
   }
   useEffect(() => { setDraftText(convo.aiDraft || ""); }, [convo.aiDraft]);
   const endRef = useRef(null);
-  useEffect(() => { if (endRef.current) endRef.current.scrollIntoView({ behavior:"smooth" }); }, [convo.msgs.length]);
+  const msgAreaRef = useRef(null);
+  // Yalnızca mesaj alanını en alta kaydır (scrollIntoView tüm sayfayı kaydırıyordu)
+  useEffect(() => { const el = msgAreaRef.current; if (el) el.scrollTop = el.scrollHeight; }, [convo.msgs.length, convo.id]);
   const ai = aiAnalysis(convo);
 
   async function setEval(v) {
@@ -762,7 +764,7 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
       )}
 
       {/* Mesajlar */}
-      <div style={S.msgArea}>
+      <div ref={msgAreaRef} style={S.msgArea}>
         {convo.msgs.map((m, i) => (
           <div key={i} style={{ display:"flex", justifyContent: m.from==="out"?"flex-end":"flex-start" }}>
             <div style={{ ...S.bubble, ...(m.from==="out"?S.bubbleOut:S.bubbleIn) }}>
@@ -1104,7 +1106,7 @@ const S = {
   hatirlatmaKart: { background:"#0a1020", border:"1px solid #1e293b", borderRadius:14, padding:"16px 18px" },
   hatirlatmaEtiket: { fontSize:10.5, fontWeight:700, opacity:0.75, marginBottom:4, display:"flex", alignItems:"center", gap:4 },
   loginInput: { background:"#0f1729", border:"1px solid #1e293b", borderRadius:9, padding:"10px 12px", color:"#e2e8f0", fontSize:13.5, outline:"none", fontFamily:"inherit" },
-  app: { background:"#070b14", color:"#e2e8f0", minHeight:"100vh", display:"flex", flexDirection:"column" },
+  app: { background:"#070b14", color:"#e2e8f0", height:"100dvh", overflow:"hidden", display:"flex", flexDirection:"column" },
   topbar: { display:"flex", justifyContent:"space-between", alignItems:"center", padding:"11px 16px", background:"#0a1020", borderBottom:"1px solid #1e293b", position:"sticky", top:0, zIndex:30 },
   brandMark: { width:36, height:36, borderRadius:10, background:"linear-gradient(135deg,#c8a14a,#8a6d2f)", display:"grid", placeItems:"center", fontWeight:900, fontSize:18, color:"#0a1020" },
   tab: { display:"flex", alignItems:"center", gap:6, padding:"8px 13px", borderRadius:9, background:"#0f1729", border:"1px solid #1e293b", color:"#94a3b8", fontSize:13, fontWeight:700, cursor:"pointer", fontFamily:"inherit" },
@@ -1113,8 +1115,8 @@ const S = {
   bellDrop: { position:"absolute", top:42, right:0, width:300, background:"#0a1020", border:"1px solid #1e3a5f", borderRadius:12, padding:14, zIndex:40, boxShadow:"0 10px 40px rgba(0,0,0,.5)" },
   bellItem: { display:"flex", justifyContent:"space-between", alignItems:"center", gap:8, padding:"9px 0", borderTop:"1px solid #1e293b" },
   confirmBtn: { background:"#10b981", border:"none", color:"#fff", fontSize:11, fontWeight:700, padding:"6px 11px", borderRadius:8, cursor:"pointer", fontFamily:"inherit", flexShrink:0 },
-  inboxWrap: { display:"flex", flex:1, minHeight:0, height:"calc(100vh - 59px)" },
-  listCol: { width:340, borderRight:"1px solid #1e293b", display:"flex", flexDirection:"column", background:"#0a1020" },
+  inboxWrap: { display:"flex", flex:1, minHeight:0, overflow:"hidden" },
+  listCol: { width:340, borderRight:"1px solid #1e293b", display:"flex", flexDirection:"column", minHeight:0, background:"#0a1020" },
   searchBox: { display:"flex", alignItems:"center", gap:8, margin:12, padding:"9px 12px", background:"#0f1729", border:"1px solid #1e293b", borderRadius:10 },
   searchInput: { background:"transparent", border:"none", outline:"none", color:"#e2e8f0", fontSize:13, width:"100%", fontFamily:"inherit" },
   convList: { flex:1, overflowY:"auto" },
@@ -1123,7 +1125,7 @@ const S = {
   avatar: { width:44, height:44, borderRadius:99, background:"#13203a", border:"2px solid", display:"grid", placeItems:"center", fontWeight:800, fontSize:16, color:"#fff", flexShrink:0 },
   unread: { background:green, color:"#fff", fontSize:10, fontWeight:800, minWidth:18, height:18, borderRadius:99, display:"grid", placeItems:"center", padding:"0 5px", flexShrink:0 },
   dot: { display:"inline-flex", alignItems:"center", gap:3, fontSize:9.5, fontWeight:700, padding:"2px 7px", borderRadius:99 },
-  chatCol: { flex:1, display:"flex", flexDirection:"column", minWidth:0, background:"#070b14" },
+  chatCol: { flex:1, display:"flex", flexDirection:"column", minWidth:0, minHeight:0, overflow:"hidden", background:"#070b14" },
   noChat: { flex:1, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center", gap:12 },
   chatHead: { display:"flex", alignItems:"center", gap:8, padding:"11px 14px", borderBottom:"1px solid #1e293b", background:"#0a1020" },
   backBtn: { background:"#0f1729", border:"1px solid #1e293b", color:"#e2e8f0", width:34, height:34, borderRadius:8, cursor:"pointer", display:"grid", placeItems:"center" },
@@ -1143,7 +1145,7 @@ const S = {
   select: { width:"100%", background:"#0f1729", border:"1px solid #1e293b", borderRadius:9, padding:"9px 11px", color:"#e2e8f0", fontSize:13, outline:"none" },
   dateInput: { background:"#0f1729", border:"1px solid #1e293b", borderRadius:9, padding:"8px 10px", color:"#e2e8f0", fontSize:12.5, outline:"none", colorScheme:"dark", fontFamily:"inherit" },
   labelBtn: { background:"#0f1729", border:"1px solid #1e293b", color:"#94a3b8", fontSize:11.5, fontWeight:700, padding:"6px 12px", borderRadius:99, cursor:"pointer", fontFamily:"inherit" },
-  msgArea: { flex:1, overflowY:"auto", padding:"16px 18px", display:"flex", flexDirection:"column", gap:9, background:"linear-gradient(180deg,#070b14,#0a1020)" },
+  msgArea: { flex:1, minHeight:0, overflowY:"auto", overscrollBehavior:"contain", padding:"16px 18px", display:"flex", flexDirection:"column", gap:9, background:"linear-gradient(180deg,#070b14,#0a1020)" },
   bubble: { maxWidth:"75%", padding:"9px 13px 16px", borderRadius:13, fontSize:13.5, lineHeight:1.45, position:"relative", color:"#e2e8f0" },
   bubbleIn: { background:"#1a2336", borderTopLeftRadius:4 },
   bubbleOut: { background:"#1e5245", borderTopRightRadius:4 },
