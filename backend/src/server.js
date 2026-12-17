@@ -82,6 +82,15 @@ function detectSource(referral) {
   return "Web Sitesi Butonu";
 }
 
+// Reklamdan gelen ilk mesajın reklam kimliği ve başlığı (WhatsApp "click to chat" ve Instagram/Messenger reklamları)
+function reklamBilgisi(referral) {
+  if (!referral) return {};
+  const id = referral.source_id || referral.ad_id || null;
+  const baslik = referral.headline || referral.ads_context_data?.ad_title || referral.body || null;
+  if (!id && !baslik) return {};
+  return { reklam_id: id ? String(id).slice(0, 100) : null, reklam_basligi: baslik ? String(baslik).slice(0, 200) : null };
+}
+
 // Analiz sonucunu lead'e ve gerekirse randevu tablosuna işle
 async function applyAnalysis(lead, analysis) {
   await supabase.from("leads").update({
@@ -234,8 +243,10 @@ async function gelenMesajiIsle(msg) {
         .from("leads")
         .insert(msg.kanal && msg.kanal !== "whatsapp"
           ? { wa_id: msg.waId, kanal: msg.kanal, name: (await profilAdi(msg.waId)) || KANAL_KAYNAK[msg.kanal],
-              phone: null, stage: "yeni", source: KANAL_KAYNAK[msg.kanal] }
-          : { wa_id: msg.waId, name: msg.name, phone: msg.waId, stage: "yeni", source: detectSource(msg.referral) })
+              phone: null, stage: "yeni", source: (msg.referral?.ad_id || msg.referral?.source === "ADS") ? `${KANAL_KAYNAK[msg.kanal]} Reklam` : KANAL_KAYNAK[msg.kanal],
+              ...reklamBilgisi(msg.referral) }
+          : { wa_id: msg.waId, name: msg.name, phone: msg.waId, stage: "yeni", source: detectSource(msg.referral),
+              ...reklamBilgisi(msg.referral) })
         .select().single();
       lead = created;
     }

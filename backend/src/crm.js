@@ -25,6 +25,8 @@ export async function crmTablolariniHazirla() {
   await pool.query(`
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS kanal text NOT NULL DEFAULT 'whatsapp';
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS devir_sebebi text;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS reklam_id text;
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS reklam_basligi text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS devir_tarihi timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS crm_ogrenci_id integer;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS crm_senkron_tarihi timestamptz;
@@ -85,6 +87,9 @@ async function senkronla(leadId) {
         whatsapp_lead_id: String(lead.id),
         telefon,
         kanal: lead.kanal || "whatsapp",
+        kaynak: lead.source || "",
+        reklam_id: lead.reklam_id || "",
+        reklam_basligi: lead.reklam_basligi || "",
         veli_adi: lead.parent_name || "",
         ogrenci_adi: lead.student_name || "",
         ilce: lead.district || "",
