@@ -42,6 +42,8 @@ async function sayfaAnahtariAl() {
   return veri.access_token;
 }
 
+export { sayfaIstek as sayfaIstekAc };
+
 async function sayfaIstek(yol, { method = "GET", body } = {}) {
   const token = await sayfaAnahtariAl();
   const res = await fetch(`${API}${yol}`, {
@@ -135,7 +137,7 @@ export async function sayfayiAboneEt() {
   if (!sosyalAyarliMi() || aboneSayfa === process.env.FACEBOOK_SAYFA_ID) return;
   try {
     await sayfaIstek(
-      `/${process.env.FACEBOOK_SAYFA_ID}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_echoes`,
+      `/${process.env.FACEBOOK_SAYFA_ID}/subscribed_apps?subscribed_fields=messages,messaging_postbacks,message_echoes,feed`,
       { method: "POST" }
     );
     aboneSayfa = process.env.FACEBOOK_SAYFA_ID;

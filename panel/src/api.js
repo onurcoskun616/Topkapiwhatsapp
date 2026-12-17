@@ -57,6 +57,11 @@ export const api = {
   getHatirlatmaAyar: () => j("/api/ayarlar/hatirlatma"),
   saveHatirlatmaAyar: (ayar) => j("/api/ayarlar/hatirlatma", { method: "PUT", body: ayar }),
   getHatirlatmalar: () => j("/api/hatirlatmalar"),
+  getYorumlar: (durum) => j(`/api/yorumlar${durum ? `?durum=${durum}` : ""}`),
+  yorumYanitla: (id, govde) => j(`/api/yorumlar/${id}/yanitla`, { method: "POST", body: govde }),
+  yorumYoksay: (id) => j(`/api/yorumlar/${id}/yoksay`, { method: "POST" }),
+  getYorumAyar: () => j("/api/ayarlar/yorum"),
+  saveYorumAyar: (ayar) => j("/api/ayarlar/yorum", { method: "PUT", body: ayar }),
   listLeads: (params = {}) => {
     const q = new URLSearchParams(params).toString();
     return j(`/api/leads${q ? "?" + q : ""}`);

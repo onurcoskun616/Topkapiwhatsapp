@@ -379,6 +379,7 @@ function App({ onLogout }) {
           <button onClick={() => setTab("inbox")} style={tab==="inbox"?S.tabA:S.tab}><I n="inbox" size={15}/> <span className="hide-sm">Gelen Kutusu</span></button>
           <button onClick={() => setTab("reports")} style={tab==="reports"?S.tabA:S.tab}><I n="bars" size={15}/> <span className="hide-sm">Raporlar</span></button>
           <button onClick={() => setTab("hatirlatma")} style={tab==="hatirlatma"?S.tabA:S.tab}><I n="clock" size={15}/> <span className="hide-sm">Hatırlatmalar</span></button>
+          <button onClick={() => setTab("yorumlar")} style={tab==="yorumlar"?S.tabA:S.tab}><I n="msg" size={15}/> <span className="hide-sm">Yorumlar</span></button>
           <button onClick={onLogout} style={S.tab} title="Oturumu kapat">Çıkış</button>
         </div>
       </header>
@@ -386,6 +387,8 @@ function App({ onLogout }) {
         ? <div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", color:"#64748b", fontSize:14 }}>Yükleniyor…</div>
         : tab==="inbox"
           ? <Inboxer convos={convos} update={update} setConvos={setConvos} activeId={activeId} setActiveId={setActiveId} isMobile={isMobile}/>
+          : tab==="yorumlar"
+            ? <Yorumlar/>
           : tab==="hatirlatma"
             ? <Hatirlatmalar onAc={(id)=>{ setActiveId(id); setTab("inbox"); }}/>
             : <div style={{ flex:1, minHeight:0, overflowY:"auto" }}><Reports/></div>}
@@ -1149,6 +1152,111 @@ function Hatirlatmalar({ onAc }) {
             </div>
           ))}
         </div>
+      </div>
+    </div>
+  );
+}
+
+const YORUM_TUR = {
+  soru:{ l:"Soru", c:"#38bdf8" }, ilgi:{ l:"İlgi", c:"#10b981" }, ovgu:{ l:"Övgü", c:"#c8a14a" },
+  sikayet:{ l:"Şikâyet", c:"#f87171" }, olumsuz:{ l:"Olumsuz", c:"#fb923c" }, spam:{ l:"Spam", c:"#64748b" }, diger:{ l:"Diğer", c:"#94a3b8" },
+};
+const YORUM_DURUM = { bekliyor:"Onay bekliyor", yanitlandi:"Yanıtlandı", yoksayildi:"Yoksayıldı", hata:"Hata", yeni:"Değerlendiriliyor" };
+
+function Yorumlar() {
+  const [filtre, setFiltre] = useState("bekliyor");
+  const [liste, setListe] = useState(null);
+  const [ayarVeri, setAyarVeri] = useState(null);
+  const [taslak, setTaslak] = useState({});
+  const [mesaj, setMesaj] = useState("");
+
+  const yukle = () => api.getYorumlar(filtre === "hepsi" ? "" : filtre).then(setListe).catch((e) => setMesaj(e.message));
+  useEffect(() => { setListe(null); yukle(); const t = setInterval(yukle, 30000); return () => clearInterval(t); }, [filtre]);
+  useEffect(() => { api.getYorumAyar().then(setAyarVeri).catch(console.error); }, []);
+
+  async function ayarDegistir(k, v) {
+    try { setAyarVeri(await api.saveYorumAyar({ ...ayarVeri.ayar, [k]: v })); } catch (e) { setMesaj(e.message); }
+  }
+  async function gonder(y) {
+    const t = taslak[y.id] || {};
+    setMesaj("");
+    try {
+      await api.yorumYanitla(y.id, { herkese: t.herkese ?? y.herkese_yanit ?? "", ozel: t.ozel ?? y.ozel_yanit ?? "" });
+      yukle();
+    } catch (e) { setMesaj(e.message.replace(/^\d+\s*/, "")); yukle(); }
+  }
+  async function yoksay(y) { await api.yorumYoksay(y.id).catch(console.error); yukle(); }
+  const yaz = (id, k, v) => setTaslak((d) => ({ ...d, [id]: { ...(d[id] || {}), [k]: v } }));
+
+  const kilitli = !ayarVeri?.duzenleyebilir;
+  const Anahtar = (k, etiket, aciklama) => (
+    <label style={{ display:"flex", gap:10, alignItems:"flex-start", padding:"7px 0", cursor: kilitli?"default":"pointer" }}>
+      <input type="checkbox" checked={!!ayarVeri?.ayar?.[k]} disabled={kilitli} onChange={(e)=>ayarDegistir(k, e.target.checked)} style={{ marginTop:3 }}/>
+      <span><b style={{ color:"#fff", fontSize:13 }}>{etiket}</b><br/><span style={{ fontSize:11.5, color:"#94a3b8" }}>{aciklama}</span></span>
+    </label>
+  );
+
+  return (
+    <div style={{ flex:1, overflowY:"auto", padding:"18px 16px" }}>
+      <div style={{ maxWidth:860, margin:"0 auto", display:"flex", flexDirection:"column", gap:16 }}>
+        {ayarVeri && !ayarVeri.bagli && (
+          <div style={{ ...S.aiOff, borderRadius:10 }}>Instagram/Facebook bağlantısı henüz yapılmadı (CRM → Entegrasyonlar'da Facebook Sayfa ID girilmeli). Yorumlar bağlantıdan sonra burada görünür.</div>
+        )}
+        {ayarVeri && (
+          <div style={S.hatirlatmaKart}>
+            <div style={{ fontWeight:800, color:"#fff", fontSize:15, marginBottom:4 }}>Yorum yanıtlama ayarları</div>
+            <div style={{ fontSize:12, color:"#94a3b8", marginBottom:4 }}>{kilitli ? "Bu ayarları yalnızca yöneticiler değiştirebilir." : "Şikâyet ve olumsuz yorumlar her zaman onayınıza bekler; spam yorumlar yoksayılır."}</div>
+            {Anahtar("aktif", "Yorumları değerlendir", "Instagram ve Facebook gönderilerine gelen yorumları AI sınıflandırır ve yanıt taslağı hazırlar.")}
+            {Anahtar("otomatik_yanit", "Soru, ilgi ve övgü yorumlarını onaysız yanıtla", "Kapalıysa tüm yanıtlar burada onayınıza bekler.")}
+            {Anahtar("ozel_mesaj", "Soru soranlara DM'den de ulaş", "Yorumu yazana özel mesaj gider; cevap verirse görüşme Gelen Kutusu'na düşer ve telefon istenir.")}
+          </div>
+        )}
+        <div style={{ display:"flex", gap:6, flexWrap:"wrap" }}>
+          {[["bekliyor","Onay bekleyen"],["yanitlandi","Yanıtlanan"],["yoksayildi","Yoksayılan"],["hata","Hatalı"],["hepsi","Tümü"]].map(([k,l]) =>
+            <button key={k} onClick={()=>setFiltre(k)} style={filtre===k?S.tabA:S.tab}>{l}</button>)}
+        </div>
+        {mesaj && <div style={{ fontSize:12.5, color:"#f87171" }}>{mesaj}</div>}
+        {liste === null && <div style={{ color:"#64748b", fontSize:13 }}>Yükleniyor…</div>}
+        {liste && liste.length === 0 && <div style={{ color:"#64748b", fontSize:13 }}>Bu listede yorum yok.</div>}
+        {liste && liste.map((y) => {
+          const tur = YORUM_TUR[y.tur] || YORUM_TUR.diger; const t = taslak[y.id] || {};
+          const acik = y.durum === "bekliyor" || y.durum === "hata";
+          const kanal = KANAL_ROZET[y.kanal];
+          return (
+            <div key={y.id} style={S.hatirlatmaKart}>
+              <div style={{ display:"flex", justifyContent:"space-between", gap:8, flexWrap:"wrap", alignItems:"center" }}>
+                <div style={{ display:"flex", gap:6, alignItems:"center", flexWrap:"wrap" }}>
+                  {kanal && <span style={{ ...S.dot, background:`${kanal.c}26`, color:kanal.c, fontWeight:700 }}>{kanal.l}</span>}
+                  <span style={{ ...S.dot, background:`${tur.c}1f`, color:tur.c, fontWeight:700 }}>{tur.l}</span>
+                  <b style={{ color:"#fff", fontSize:13 }}>{y.yazan_ad || "Kullanıcı"}</b>
+                </div>
+                <span style={{ fontSize:11, color:"#64748b" }}>{YORUM_DURUM[y.durum] || y.durum} · {new Date(y.created_at).toLocaleString("tr-TR",{ day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" })}{y.yanitlayan ? ` · ${y.yanitlayan}` : ""}</span>
+              </div>
+              <div style={{ fontSize:13.5, color:"#e2e8f0", margin:"10px 0", whiteSpace:"pre-wrap" }}>“{y.metin}”</div>
+              {y.kanal === "facebook" && y.gonderi_id && <a href={`https://www.facebook.com/${y.gonderi_id}`} target="_blank" rel="noreferrer" style={{ fontSize:11.5, color:"#5eead4" }}>Gönderiyi aç</a>}
+              {y.hata && <div style={{ fontSize:11.5, color:"#f87171", marginTop:6 }}>Hata: {y.hata}</div>}
+              {acik ? (
+                <div style={{ display:"flex", flexDirection:"column", gap:8, marginTop:10 }}>
+                  <label style={{ fontSize:11.5, color:"#94a3b8" }}>Herkese açık yanıt (yorumun altına)
+                    <textarea value={t.herkese ?? y.herkese_yanit ?? ""} onChange={(e)=>yaz(y.id,"herkese",e.target.value)} rows={2} style={{ ...S.loginInput, width:"100%", marginTop:4, resize:"vertical" }}/>
+                  </label>
+                  <label style={{ fontSize:11.5, color:"#94a3b8" }}>Özel mesaj (DM — boş bırakılırsa gönderilmez)
+                    <textarea value={t.ozel ?? y.ozel_yanit ?? ""} onChange={(e)=>yaz(y.id,"ozel",e.target.value)} rows={3} style={{ ...S.loginInput, width:"100%", marginTop:4, resize:"vertical" }}/>
+                  </label>
+                  <div style={{ display:"flex", gap:8 }}>
+                    <button onClick={()=>gonder(y)} style={{ ...S.confirmBtn, padding:"8px 14px", fontSize:12.5 }}>Gönder</button>
+                    <button onClick={()=>yoksay(y)} style={{ ...S.tab, padding:"8px 14px" }}>Yoksay</button>
+                  </div>
+                </div>
+              ) : (y.herkese_yanit || y.ozel_yanit) && (
+                <div style={{ fontSize:12, color:"#94a3b8", marginTop:8, borderTop:"1px solid #1e293b", paddingTop:8 }}>
+                  {y.herkese_yanit && <div><b>Yanıt:</b> {y.herkese_yanit}</div>}
+                  {y.ozel_yanit && <div style={{ marginTop:4 }}><b>DM{y.ozel_gonderildi ? "" : " (gönderilmedi)"}:</b> {y.ozel_yanit}</div>}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
     </div>
   );

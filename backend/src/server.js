@@ -16,6 +16,7 @@ import { sendTemplate, parseIncoming, getMediaInfo, downloadMedia } from "./what
 import { sendText, sendMedia, yaziyorGoster, parseSosyal, profilAdi, sayfayiAboneEt, kanalOf, sosyalAyarliMi } from "./sosyal.js";
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
+import { yorumTablolariniHazirla, parseYorumlar, yorumuIsle, yorumYanitla, yorumYoksay, yorumListesi, yorumAyarGetir, yorumAyarKaydet } from "./yorumlar.js";
 import { crmTablolariniHazirla, crmSenkronla, devriIsle } from "./crm.js";
 import ExcelJS from "exceljs";
 import multer from "multer";
@@ -46,6 +47,7 @@ if (IS_PROD && !crmAyarlariAktifMi() && !process.env.WHATSAPP_APP_SECRET) {
 await ayarlariBaslat();
 await hatirlatmaTablolariniHazirla();
 await crmTablolariniHazirla();
+await yorumTablolariniHazirla();
 sayfayiAboneEt();
 setInterval(() => sayfayiAboneEt(), 10 * 60 * 1000);
 if (IS_PROD && !process.env.WHATSAPP_APP_SECRET) {
@@ -186,6 +188,9 @@ app.post("/webhook", async (req, res) => {
     ? [parseIncoming(req.body)].filter(Boolean)
     : parseSosyal(req.body);
   for (const msg of mesajlar) await gelenMesajiIsle(msg);
+  for (const yorum of parseYorumlar(req.body)) {
+    await yorumuIsle(yorum).catch((e) => console.error("Yorum işleme hatası:", e.message));
+  }
 });
 
 const KANAL_KAYNAK = { instagram: "Instagram DM", facebook: "Facebook Messenger" };
@@ -327,6 +332,29 @@ app.put("/api/ayarlar/hatirlatma", async (req, res) => {
     console.log(`Hatırlatma ayarları güncellendi (${req.operator.email})`);
     res.json({ ayar, sunucuda_acik: JOBS_ON, duzenleyebilir: true });
   } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+// ---- Instagram/Facebook yorumları ----
+app.get("/api/yorumlar", async (req, res) => {
+  try { res.json(await yorumListesi({ durum: req.query.durum || null })); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post("/api/yorumlar/:id/yanitla", async (req, res) => {
+  try {
+    await yorumYanitla(req.params.id, { herkese: req.body?.herkese, ozel: req.body?.ozel }, req.operator.name || req.operator.email);
+    res.json({ ok: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post("/api/yorumlar/:id/yoksay", async (req, res) => {
+  await yorumYoksay(req.params.id, req.operator.name || req.operator.email);
+  res.json({ ok: true });
+});
+app.get("/api/ayarlar/yorum", async (req, res) => {
+  res.json({ ayar: await yorumAyarGetir(), duzenleyebilir: req.operator.role === "admin", bagli: sosyalAyarliMi() });
+});
+app.put("/api/ayarlar/yorum", async (req, res) => {
+  if (req.operator.role !== "admin") return res.status(403).json({ error: "Bu ayarı yalnızca yöneticiler değiştirebilir." });
+  res.json({ ayar: await yorumAyarKaydet(req.body || {}, req.operator.name || req.operator.email), duzenleyebilir: true, bagli: sosyalAyarliMi() });
 });
 
 app.get("/api/hatirlatmalar", async (_req, res) => {

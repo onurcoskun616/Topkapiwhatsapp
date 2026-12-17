@@ -71,6 +71,32 @@ export async function analyzeConversation(messages) {
 
 // 1.5) HATIRLATMA — veli son soruya cevap vermediyse, soruyu farklı bir
 // şekilde tekrar hatırlat
+// YORUM DEĞERLENDİRME — Instagram/Facebook gönderi yorumu için tür + iki yanıt taslağı
+export async function yorumDegerlendir(metin, kanal) {
+  const completion = await getClient().chat.completions.create({
+    model: model(),
+    temperature: 0.3,
+    response_format: { type: "json_object" },
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      {
+        role: "user",
+        content:
+          `Okulun ${kanal === "instagram" ? "Instagram" : "Facebook"} gönderisine şu yorum yazıldı:\n"""${metin}"""\n\n` +
+          `SADECE şu alanlarla JSON döndür:\n` +
+          `tur: soru (bölüm, kayıt, kampüs, servis vb. bilgi soruyor) | ilgi (ilgilendiğini belirtiyor, "bilgi", "fiyat", etiketleme vb.) | ` +
+          `ovgu (teşekkür, tebrik, beğeni) | sikayet (şikâyet, sorun bildirimi) | olumsuz (eleştiri, tartışma) | spam (reklam, bot, alakasız) | diger\n` +
+          `herkese_yanit: yorumun altına yazılacak HERKESE AÇIK yanıt. En fazla 2 kısa cümle, samimi ve kurumsal. ` +
+          `Kişisel bilgi, ücret, tutar, kesin söz ASLA yazma. soru/ilgi ise "Detaylı bilgiyi size mesaj olarak ilettik" gibi DM'e yönlendir. ` +
+          `ovgu ise kısa teşekkür. sikayet/olumsuz ise yalnızca "Yaşadığınız durumu konuşmak için size mesajla ulaşabilir miyiz?" tarzı sakin bir yanıt öner. spam ise "".\n` +
+          `ozel_yanit: soru/ilgi ise yorumu yazana DM olarak gönderilecek ilk mesaj: kısa selam, sorusuna kısa cevap (bilgi tabanına uy), ` +
+          `ve kayıt danışmanımızın arayabilmesi için telefon numarası rica et. Diğer türlerde "".`,
+      },
+    ],
+  });
+  return JSON.parse(completion.choices[0].message.content || "{}");
+}
+
 export async function generateFollowUp(messages) {
   const history = messages.map((m) => ({
     role: m.direction === "in" ? "user" : "assistant",
