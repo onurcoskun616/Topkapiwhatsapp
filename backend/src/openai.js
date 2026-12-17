@@ -54,7 +54,8 @@ export async function analyzeConversation(messages) {
           `stage (yeni|olumlu|olumsuz|randevu|kayit),\n` +
           `score (0-100 kayıt eğilimi),\n` +
           `summary (kısa Türkçe özet),\n` +
-          `next (operatöre sonraki adım önerisi).\n\n` +
+          `next (operatöre sonraki adım önerisi),\n` +
+          `handover (görüşmenin bir yetkiliye devredilmesi gerekiyorsa sebebi: ucret = kıyafet/yemek tutarı, ödeme, pazarlık gibi parasal konu | sikayet = şikâyet/itiraz | insan_talebi = veli bir yetkiliyle/insanla görüşmek istedi | hassas = sağlık, rehberlik, aile, hukuki/disiplin konusu | nakil = başka okuldan nakil talebi; gerekmiyorsa "").\n\n` +
           `Bugünün tarihi: ${new Date().toISOString().slice(0, 10)}\n\n` +
           `Görüşme:\n${transcript}`,
       },

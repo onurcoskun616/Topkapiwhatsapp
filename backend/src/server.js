@@ -15,6 +15,7 @@ import { hatirlatmaTablolariniHazirla, ayarGetir, ayarKaydet, sessizSaatMi, sonH
 import { sendText, sendMedia, parseIncoming, getMediaInfo, downloadMedia, sendTypingIndicator } from "./whatsapp.js";
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
+import { crmTablolariniHazirla, crmSenkronla, devriIsle } from "./crm.js";
 import ExcelJS from "exceljs";
 import multer from "multer";
 
@@ -43,6 +44,7 @@ if (IS_PROD && !crmAyarlariAktifMi() && !process.env.WHATSAPP_APP_SECRET) {
 }
 await ayarlariBaslat();
 await hatirlatmaTablolariniHazirla();
+await crmTablolariniHazirla();
 if (IS_PROD && !process.env.WHATSAPP_APP_SECRET) {
   console.error("UYARI: Meta App Secret henüz yok; CRM Entegrasyonlar sayfasından girilene kadar webhook istekleri reddedilecek.");
 }
@@ -107,6 +109,10 @@ async function applyAnalysis(lead, analysis) {
       }
     }
   }
+
+  // Bot insana devir tespit ettiyse: kaydet, AI'ı taslak moduna al, sorumlu yoksa CRM kuralıyla ata
+  if (analysis.handover) await devriIsle(lead, analysis.handover);
+  crmSenkronla(lead.id);
 }
 
 // ---------- Sağlık kontrolü ----------
@@ -252,7 +258,7 @@ app.use("/api", (req, res, next) => requireAuth(req, res, next).catch((e) => {
   res.status(500).json({ error: "Oturum kontrol edilemedi." });
 }));
 
-app.get("/api/auth/me", (req, res) => res.json({ operator: req.operator }));
+app.get("/api/auth/me", (req, res) => res.json({ operator: req.operator, crm_url: (process.env.CRM_URL || "").replace(/\/$/, "") }));
 
 // ---------- Otomatik hatırlatma ayarları (panel → Hatırlatmalar) ----------
 app.get("/api/ayarlar/hatirlatma", async (req, res) => {
@@ -331,6 +337,7 @@ app.put("/api/leads/:id/appointment", async (req, res) => {
   } else {
     ({ data: result } = await supabase.from("appointments").insert({ lead_id: req.params.id, scheduled_at }).select().single());
   }
+  crmSenkronla(req.params.id);
   res.json({ ok: true, appointment: result });
 });
 
@@ -339,15 +346,30 @@ app.patch("/api/leads/:id", async (req, res) => {
   const allowed = ["stage", "department", "grade", "ai_mode", "ai_enabled", "ai_evaluated", "campus", "source", "operator_id", "name", "parent_name", "student_name", "district", "hatirlatma_kapali"];
   const patch = {};
   for (const k of allowed) if (k in req.body) patch[k] = req.body[k];
+  if ("operator_id" in patch && patch.operator_id) {
+    const { rows } = await pool.query(`SELECT id FROM operators WHERE id = $1 AND active = true`, [patch.operator_id]);
+    if (!rows[0]) return res.status(400).json({ error: "Geçersiz operatör." });
+  }
+  if ("operator_id" in patch && !patch.operator_id) patch.operator_id = null;
   const { data, error } = await supabase.from("leads").update(patch).eq("id", req.params.id).select().single();
   if (error) return res.status(500).json({ error: error.message });
+  const CRM_ALANLARI = ["stage", "department", "grade", "campus", "operator_id", "parent_name", "student_name", "district"];
+  if (CRM_ALANLARI.some((k) => k in patch)) crmSenkronla(req.params.id);
   res.json(data);
+});
+
+// Sorumlu seçimi için aktif operatörler
+app.get("/api/operators", async (_req, res) => {
+  const { rows } = await pool.query(
+    `SELECT id, name, email, campus FROM operators WHERE active = true ORDER BY name`
+  );
+  res.json(rows);
 });
 
 // Veliye mesaj gönder (operatör veya onaylı taslak)
 app.post("/api/leads/:id/send", async (req, res) => {
   const { text, byAI, media } = req.body; // media: { type: image|video|document, url, name }
-  const { data: lead } = await supabase.from("leads").select("wa_id").eq("id", req.params.id).single();
+  const { data: lead } = await supabase.from("leads").select("wa_id, operator_id").eq("id", req.params.id).single();
   try {
     if (media) {
       await sendMedia(lead.wa_id, media.type, media.url, media.type === "document" ? media.name : null);
@@ -362,7 +384,14 @@ app.post("/api/leads/:id/send", async (req, res) => {
       });
     }
     if (byAI) await supabase.from("leads").update({ ai_draft: null }).eq("id", req.params.id);
-    res.json({ ok: true });
+    // Sorumlusu olmayan görüşmeye mesaj yazan operatör görüşmeyi üstlenir (CRM'de de arama sorumlusu olur)
+    let operator_id = lead.operator_id;
+    if (!operator_id) {
+      await pool.query(`UPDATE leads SET operator_id = $2 WHERE id = $1 AND operator_id IS NULL`, [req.params.id, req.operator.id]);
+      operator_id = req.operator.id;
+      crmSenkronla(req.params.id);
+    }
+    res.json({ ok: true, operator_id });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }

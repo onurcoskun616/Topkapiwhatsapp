@@ -209,6 +209,22 @@ async function llmReply(convo) {
   return await LLM.call([{ role:"system", content: LLM.systemPrompt }, ...history]);
 }
 
+// ===================== SORUMLU (OPERATÖR) BİLGİSİ =====================
+// Operatör listesi ve oturumdaki operatör bir kez çekilip paylaşılır.
+let ekipVerisi = null;
+function useEkip() {
+  const [veri, setVeri] = useState(ekipVerisi);
+  useEffect(() => {
+    if (ekipVerisi) return;
+    Promise.all([api.operators(), auth.me()])
+      .then(([operators, me]) => { ekipVerisi = { operators, me: me.operator, crmUrl: me.crm_url || "" }; setVeri(ekipVerisi); })
+      .catch(console.error);
+  }, []);
+  return veri || { operators: [], me: null, crmUrl: "" };
+}
+
+const DEVIR_ETIKET = { ucret:"Ücret/ödeme", sikayet:"Şikâyet", insan_talebi:"Yetkili istedi", hassas:"Hassas durum", nakil:"Nakil" };
+
 // ===================== VERİ NORMALIZASYONU =====================
 function normalizeLead(lead, messages = []) {
   return {
@@ -218,6 +234,9 @@ function normalizeLead(lead, messages = []) {
     campus: lead.campus || "",
     source: lead.source || "",
     operator: lead.operator_id || "",
+    devirSebebi: lead.devir_sebebi || "",
+    crmOgrenciId: lead.crm_ogrenci_id || null,
+    crmHata: lead.crm_senkron_hata || "",
     stage: lead.stage || "yeni",
     score: lead.ai_score || 0,
     msgs: messages.map(m => ({
@@ -388,7 +407,10 @@ function Inboxer({ convos, update, setConvos, activeId, setActiveId, isMobile })
   async function send(text) {
     if (!text.trim()) return;
     update(activeId, c => ({ msgs:[...c.msgs,{from:"out",text,time:new Date()}], unread:0 }));
-    try { await api.send(activeId, text); } catch(e) { console.error("Gönderim hatası:", e); }
+    try {
+      const r = await api.send(activeId, text);
+      if (r && r.operator_id) update(activeId, { operator: r.operator_id });
+    } catch(e) { console.error("Gönderim hatası:", e); }
   }
 
   async function sendMediaItem(md) {
@@ -480,6 +502,12 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
   const [panel, setPanel] = useState(null); // templates | media | ai | info
   const [busy, setBusy] = useState(false);
   const [draftText, setDraftText] = useState("");
+  const ekip = useEkip();
+  const sorumlu = ekip.operators.find(o => o.id === convo.operator) || null;
+  function sorumluAta(id) {
+    update(convo.id, { operator: id || "" });
+    api.updateLead(convo.id, { operator_id: id || null }).catch((e) => { console.error(e); alert("Sorumlu atanamadı: " + e.message); });
+  }
   const [tplList, setTplList] = useState([]);
   const [mediaList, setMediaList] = useState([]);
   const [newTpl, setNewTpl] = useState({ title:"", body:"" });
@@ -585,7 +613,11 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
         {isMobile && <button onClick={onBack} style={S.backBtn}><I n="back" size={18}/></button>}
         <div style={{ ...S.avatar, width:38, height:38, borderColor:ai.temp.c }}>{convo.name[0]}</div>
         <div style={{ flex:1, minWidth:0 }}><b style={{ fontSize:14, color:"#fff" }}>{convo.name}</b>
-          <div style={{ fontSize:11, color:"#64748b" }}>{convo.phone} · {convo.campus}{convo.department?` · ${convo.department}`:""}{convo.grade?` · ${convo.grade}`:""}</div></div>
+          <div style={{ fontSize:11, color:"#64748b" }}>{convo.phone} · {convo.campus}{convo.department?` · ${convo.department}`:""}{convo.grade?` · ${convo.grade}`:""}</div>
+          <div style={{ fontSize:11, marginTop:2, display:"flex", gap:6, flexWrap:"wrap", alignItems:"center" }}>
+            <span style={{ color: sorumlu ? "#5eead4" : "#f59e0b" }}><I n="users" size={11}/> {sorumlu ? sorumlu.name : "Sorumlu yok"}</span>
+            {convo.devirSebebi && <span style={{ color:"#f87171", fontWeight:700 }}>· Devir: {DEVIR_ETIKET[convo.devirSebebi] || convo.devirSebebi}</span>}
+          </div></div>
         {/* LLM aç/kapa */}
         <button onClick={()=>{
             const next = !convo.aiEnabled;
@@ -597,7 +629,7 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
         </button>
         {/* AI mod: tam otomatik / taslak öner */}
         {convo.aiEnabled && (
-          <button onClick={()=>update(convo.id,{ aiMode: convo.aiMode==="auto"?"draft":"auto" })}
+          <button onClick={()=>{ const m = convo.aiMode==="auto"?"draft":"auto"; update(convo.id,{ aiMode:m }); api.updateLead(convo.id,{ ai_mode:m }).catch(console.error); }}
             style={{ ...S.aiBtn, background: convo.aiMode==="auto"?"#1e5245":"#3a2e13", borderColor: convo.aiMode==="auto"?green:gold, color: convo.aiMode==="auto"?"#5eead4":gold }}
             title="Otomatik: AI kendi gönderir · Taslak: AI önerir, siz onaylarsınız">
             <I n="bot" size={14}/> <span>{convo.aiMode==="auto"?"Otomatik":"Taslak"}</span>
@@ -660,6 +692,23 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
       {/* Detay + etiket + bölüm/sınıf + randevu paneli */}
       {panel==="info" && (
         <div style={S.infoPanel}>
+          {/* Sorumlu (CRM'de arama sorumlusu olur) */}
+          <div style={{ display:"flex", gap:10, flexWrap:"wrap", alignItems:"flex-end", marginBottom:12 }}>
+            <div style={{ flex:2, minWidth:200 }}>
+              <label style={S.fieldLbl}>Sorumlu (CRM'de arama sorumlusu)</label>
+              <select value={convo.operator || ""} onChange={(e)=>sorumluAta(e.target.value)} style={S.select}>
+                <option value="">Atanmamış</option>
+                {ekip.operators.map(o=><option key={o.id} value={o.id}>{o.name}{o.campus?` · ${o.campus}`:""}</option>)}
+              </select>
+            </div>
+            {ekip.me && convo.operator !== ekip.me.id && (
+              <button onClick={()=>sorumluAta(ekip.me.id)} style={{ ...S.aiBtn, height:36 }}><I n="users" size={13}/> <span>Bana ata</span></button>
+            )}
+            {ekip.crmUrl && convo.crmOgrenciId && (
+              <a href={`${ekip.crmUrl}/ogrenciler/${convo.crmOgrenciId}/`} target="_blank" rel="noreferrer" style={{ ...S.aiBtn, height:36, textDecoration:"none" }}>CRM'de aç</a>
+            )}
+          </div>
+          {convo.crmHata && <div style={{ fontSize:11, color:"#f59e0b", marginBottom:10 }}>CRM: {convo.crmHata}</div>}
           {/* Veli & Öğrenci adı soyadı */}
           <div style={{ display:"flex", gap:10, flexWrap:"wrap", marginBottom:12 }}>
             <div style={{ flex:1, minWidth:150 }}>

@@ -62,6 +62,7 @@ export const api = {
     return j(`/api/leads${q ? "?" + q : ""}`);
   },
   getLead: (id) => j(`/api/leads/${id}`),
+  operators: () => j("/api/operators"),
   updateLead: (id, patch) => j(`/api/leads/${id}`, { method: "PATCH", body: patch }),
   send: (id, text, byAI = false) => j(`/api/leads/${id}/send`, { method: "POST", body: { text, byAI } }),
   sendMedia: (id, media) => j(`/api/leads/${id}/send`, { method: "POST", body: { media } }),

@@ -311,3 +311,9 @@ Görüşmeyi değerlendirip şu alanları döndür:
 - **score:** 0-100 kayıt eğilimi (yüksek = kayıt ihtimali yüksek)
 - **summary:** 1 cümle Türkçe özet
 - **next:** operatöre 1 cümle sonraki adım önerisi
+- **handover:** Görüşmenin bir yetkiliye devredilmesi gerekiyorsa sebebi, yoksa "":
+  - `ucret`: kıyafet/yemek tutarı, ödeme, taksit, pazarlık gibi parasal konular
+  - `sikayet`: şikâyet veya itiraz
+  - `insan_talebi`: veli bir yetkiliyle / gerçek bir kişiyle görüşmek istedi
+  - `hassas`: sağlık, rehberlik, aile durumu, hukuki veya disiplin konusu
+  - `nakil`: başka okuldan nakil talebi
