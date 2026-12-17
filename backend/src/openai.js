@@ -43,7 +43,7 @@ export async function analyzeConversation(messages) {
       {
         role: "user",
         content:
-          `Aşağıdaki WhatsApp görüşmesini analiz et ve SADECE şu alanlarla JSON döndür:\n` +
+          `Aşağıdaki görüşmeyi analiz et ve SADECE şu alanlarla JSON döndür:\n` +
           `department (Otomotiv|Makine|Mekatronik|Elektrik-Elektronik|Kimya|Biyomedikal|İnşaat veya ""),\n` +
           `grade ("9. Sınıf".."12. Sınıf" veya "" — SADECE veli YENİ DÖNEMDE öğrencinin gideceği sınıfı NET ve teyitli olarak söylediyse doldur; "8'e/9'a gidiyor" gibi mevcut sınıf bilgisi teyit edilmeden yazma, tahmin etme),\n` +
           `parent_name (velinin adı soyadı, görüşmede açıkça verildiyse, yoksa ""),\n` +
@@ -55,6 +55,7 @@ export async function analyzeConversation(messages) {
           `score (0-100 kayıt eğilimi),\n` +
           `summary (kısa Türkçe özet),\n` +
           `next (operatöre sonraki adım önerisi),\n` +
+          `phone (velinin görüşmede yazdığı cep telefonu numarası, sadece rakamlar; yoksa ""),\n` +
           `handover (görüşmenin bir yetkiliye devredilmesi gerekiyorsa sebebi: ucret = kıyafet/yemek tutarı, ödeme, pazarlık gibi parasal konu | sikayet = şikâyet/itiraz | insan_talebi = veli bir yetkiliyle/insanla görüşmek istedi | hassas = sağlık, rehberlik, aile, hukuki/disiplin konusu | nakil = başka okuldan nakil talebi; gerekmiyorsa "").\n\n` +
           `Bugünün tarihi: ${new Date().toISOString().slice(0, 10)}\n\n` +
           `Görüşme:\n${transcript}`,
@@ -123,7 +124,7 @@ export async function generateAppointmentReminder(messages, { adSoyad, campus, s
 }
 
 // 2) YANIT — veliye okul danışmanı kimliğiyle cevap üret
-export async function generateReply(messages) {
+export async function generateReply(messages, ekNot = "") {
   const history = messages.map((m) => ({
     role: m.direction === "in" ? "user" : "assistant",
     content: m.body,
@@ -131,7 +132,11 @@ export async function generateReply(messages) {
   const completion = await getClient().chat.completions.create({
     model: model(),
     temperature: 0.5,
-    messages: [{ role: "system", content: SYSTEM_PROMPT }, ...history],
+    messages: [
+      { role: "system", content: SYSTEM_PROMPT },
+      ...(ekNot ? [{ role: "system", content: ekNot }] : []),
+      ...history,
+    ],
   });
   return completion.choices[0].message.content;
 }

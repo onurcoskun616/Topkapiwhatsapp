@@ -39,7 +39,8 @@ function I({ n, size = 16, color }) {
 // ===================== SABİTLER =====================
 const gold = "#c8a14a", green = "#25D366";
 const CAMPUSES = ["İkitelli OSB", "İstanbul OSB", "Esenyurt", "Kıraç", "Çorlu"];
-const SOURCES = ["WhatsApp", "WhatsApp Reklam", "Web Sitesi Butonu", "Instagram", "Tavsiye"];
+const SOURCES = ["WhatsApp", "WhatsApp Reklam", "Web Sitesi Butonu", "Instagram", "Instagram DM", "Facebook Messenger", "Tavsiye"];
+const KANAL_ROZET = { instagram: { l:"Instagram", c:"#e1306c" }, facebook: { l:"Messenger", c:"#3b82f6" } };
 const OPERATORS = ["Ayşe K.", "Mehmet T.", "Zeynep A.", "Burak Y."];
 const DEPARTMENTS = ["Otomotiv","Makine","Mekatronik","Elektrik-Elektronik","Kimya","Biyomedikal","İnşaat"];
 const GRADES = ["9. Sınıf","10. Sınıf","11. Sınıf","12. Sınıf"];
@@ -230,7 +231,8 @@ function normalizeLead(lead, messages = []) {
   return {
     id: lead.id,
     name: lead.name || lead.wa_id || "Bilinmiyor",
-    phone: lead.phone || lead.wa_id || "",
+    kanal: lead.kanal || (String(lead.wa_id||"").startsWith("ig:") ? "instagram" : String(lead.wa_id||"").startsWith("fb:") ? "facebook" : "whatsapp"),
+    phone: lead.phone || (/^(ig|fb):/.test(lead.wa_id || "") ? "" : lead.wa_id) || "",
     campus: lead.campus || "",
     source: lead.source || "",
     operator: lead.operator_id || "",
@@ -457,6 +459,7 @@ function Inboxer({ convos, update, setConvos, activeId, setActiveId, isMobile })
                     {c.unread>0 && <span style={S.unread}>{c.unread}</span>}
                   </div>
                   <div style={{ display:"flex", gap:5, marginTop:6, flexWrap:"wrap", alignItems:"center" }}>
+                    {KANAL_ROZET[c.kanal] && <span style={{ ...S.dot, background:`${KANAL_ROZET[c.kanal].c}26`, color:KANAL_ROZET[c.kanal].c, fontWeight:700 }}>{KANAL_ROZET[c.kanal].l}</span>}
                     <span style={{ ...S.dot, background:`${t.c}1f`, color:t.c }}><I n={t.i} size={10}/> {t.l}</span>
                     <span style={{ ...S.dot, background:`${STAGES[c.stage].color}1f`, color:STAGES[c.stage].color }}>{STAGES[c.stage].label}{c.aiEvaluated?" ·AI":""}</span>
                     {c.aiEnabled && <span style={{ ...S.dot, background:`${gold}1f`, color:gold }}><I n="bot" size={10}/> Oto</span>}
@@ -613,7 +616,7 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
         {isMobile && <button onClick={onBack} style={S.backBtn}><I n="back" size={18}/></button>}
         <div style={{ ...S.avatar, width:38, height:38, borderColor:ai.temp.c }}>{convo.name[0]}</div>
         <div style={{ flex:1, minWidth:0 }}><b style={{ fontSize:14, color:"#fff" }}>{convo.name}</b>
-          <div style={{ fontSize:11, color:"#64748b" }}>{convo.phone} · {convo.campus}{convo.department?` · ${convo.department}`:""}{convo.grade?` · ${convo.grade}`:""}</div>
+          <div style={{ fontSize:11, color:"#64748b" }}>{KANAL_ROZET[convo.kanal] ? <b style={{ color:KANAL_ROZET[convo.kanal].c }}>{KANAL_ROZET[convo.kanal].l}{convo.phone ? " · " : " · telefon alınmadı"}</b> : null}{convo.phone}{convo.campus ? ` · ${convo.campus}` : ""}{convo.department?` · ${convo.department}`:""}{convo.grade?` · ${convo.grade}`:""}</div>
           <div style={{ fontSize:11, marginTop:2, display:"flex", gap:6, flexWrap:"wrap", alignItems:"center" }}>
             <span style={{ color: sorumlu ? "#5eead4" : "#f59e0b" }}><I n="users" size={11}/> {sorumlu ? sorumlu.name : "Sorumlu yok"}</span>
             {convo.devirSebebi && <span style={{ color:"#f87171", fontWeight:700 }}>· Devir: {DEVIR_ETIKET[convo.devirSebebi] || convo.devirSebebi}</span>}

@@ -23,6 +23,7 @@ export function crmBagliMi() {
 
 export async function crmTablolariniHazirla() {
   await pool.query(`
+    ALTER TABLE leads ADD COLUMN IF NOT EXISTS kanal text NOT NULL DEFAULT 'whatsapp';
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS devir_sebebi text;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS devir_tarihi timestamptz;
     ALTER TABLE leads ADD COLUMN IF NOT EXISTS crm_ogrenci_id integer;
@@ -69,6 +70,10 @@ async function senkronla(leadId) {
   );
   const lead = rows[0];
   if (!lead) return null;
+  // Instagram/Messenger'da telefon, veli yazana (ve analiz yakalayana) kadar bilinmez;
+  // CRM kaydı telefonsuz açılamadığı için o zamana kadar senkron beklenir.
+  const telefon = (lead.kanal || "whatsapp") === "whatsapp" ? (lead.wa_id || lead.phone) : lead.phone;
+  if (!telefon) return null;
   const { rows: randevu } = await pool.query(
     `SELECT scheduled_at FROM appointments WHERE lead_id = $1 ORDER BY created_at DESC LIMIT 1`,
     [leadId]
@@ -78,7 +83,8 @@ async function senkronla(leadId) {
       method: "POST",
       body: {
         whatsapp_lead_id: String(lead.id),
-        telefon: lead.wa_id || lead.phone,
+        telefon,
+        kanal: lead.kanal || "whatsapp",
         veli_adi: lead.parent_name || "",
         ogrenci_adi: lead.student_name || "",
         ilce: lead.district || "",

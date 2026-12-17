@@ -11,6 +11,8 @@ const ESLEME = {
   whatsapp_token: "WHATSAPP_TOKEN",
   whatsapp_phone_number_id: "WHATSAPP_PHONE_NUMBER_ID",
   whatsapp_business_account_id: "WHATSAPP_BUSINESS_ACCOUNT_ID",
+  facebook_sayfa_id: "FACEBOOK_SAYFA_ID",
+  instagram_hesap_id: "INSTAGRAM_HESAP_ID",
   whatsapp_verify_token: "WHATSAPP_VERIFY_TOKEN",
   whatsapp_app_secret: "WHATSAPP_APP_SECRET",
   openai_api_key: "OPENAI_API_KEY",

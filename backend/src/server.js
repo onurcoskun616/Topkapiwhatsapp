@@ -12,7 +12,8 @@ import { pool } from "./db.js";
 import { loginHandler, requireAuth } from "./auth.js";
 import { ayarlariBaslat, ayarDurumu, crmAyarlariAktifMi } from "./ayarlar.js";
 import { hatirlatmaTablolariniHazirla, ayarGetir, ayarKaydet, sessizSaatMi, sonHatirlatmalar } from "./hatirlatma.js";
-import { sendTemplate, sendText, sendMedia, parseIncoming, getMediaInfo, downloadMedia, sendTypingIndicator } from "./whatsapp.js";
+import { sendTemplate, parseIncoming, getMediaInfo, downloadMedia } from "./whatsapp.js";
+import { sendText, sendMedia, yaziyorGoster, parseSosyal, profilAdi, sayfayiAboneEt, kanalOf, sosyalAyarliMi } from "./sosyal.js";
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
 import { crmTablolariniHazirla, crmSenkronla, devriIsle } from "./crm.js";
@@ -45,6 +46,8 @@ if (IS_PROD && !crmAyarlariAktifMi() && !process.env.WHATSAPP_APP_SECRET) {
 await ayarlariBaslat();
 await hatirlatmaTablolariniHazirla();
 await crmTablolariniHazirla();
+sayfayiAboneEt();
+setInterval(() => sayfayiAboneEt(), 10 * 60 * 1000);
 if (IS_PROD && !process.env.WHATSAPP_APP_SECRET) {
   console.error("UYARI: Meta App Secret henüz yok; CRM Entegrasyonlar sayfasından girilene kadar webhook istekleri reddedilecek.");
 }
@@ -110,6 +113,16 @@ async function applyAnalysis(lead, analysis) {
     }
   }
 
+  // Instagram/Messenger: veli telefon yazdıysa kaydet (CRM'e bağlanmak için gerekli)
+  if ((lead.kanal || "whatsapp") !== "whatsapp" && analysis.phone) {
+    let tel = String(analysis.phone).replace(/\D/g, "");
+    if (tel.startsWith("0")) tel = "90" + tel.slice(1);
+    if (tel.length === 10 && tel.startsWith("5")) tel = "90" + tel;
+    if (/^905\d{9}$/.test(tel)) {
+      await pool.query(`UPDATE leads SET phone = $2 WHERE id = $1 AND (phone IS NULL OR phone = '')`, [lead.id, tel]);
+    }
+  }
+
   // Bot insana devir tespit ettiyse: kaydet, AI'ı taslak moduna al, sorumlu yoksa CRM kuralıyla ata
   if (analysis.handover) await devriIsle(lead, analysis.handover);
   crmSenkronla(lead.id);
@@ -169,9 +182,35 @@ app.post("/webhook", async (req, res) => {
     return res.sendStatus(403);
   }
   res.sendStatus(200); // Meta'ya hemen 200 dön
-  const msg = parseIncoming(req.body);
-  if (!msg) return;
+  const mesajlar = req.body?.object === "whatsapp_business_account"
+    ? [parseIncoming(req.body)].filter(Boolean)
+    : parseSosyal(req.body);
+  for (const msg of mesajlar) await gelenMesajiIsle(msg);
+});
 
+const KANAL_KAYNAK = { instagram: "Instagram DM", facebook: "Facebook Messenger" };
+
+// Personelin Instagram/Facebook uygulamasından doğrudan yazdığı mesajlar (echo) panele de düşsün
+async function echoKaydet(msg) {
+  const { data: lead } = await supabase.from("leads").select("id").eq("wa_id", msg.waId).maybeSingle();
+  if (!lead) return;
+  // Panelden/bottan gönderilen mesajın kopyası mı? (aynı metin, son 10 dakika)
+  const { rows: ayni } = await pool.query(
+    `SELECT id FROM messages WHERE lead_id = $1 AND direction = 'out' AND body = $2
+        AND created_at > now() - interval '10 minutes' AND (wa_message_id IS NULL OR wa_message_id = $3) LIMIT 1`,
+    [lead.id, msg.text, msg.waMessageId]
+  );
+  if (ayni[0]) {
+    await pool.query(`UPDATE messages SET wa_message_id = $2 WHERE id = $1 AND wa_message_id IS NULL`, [ayni[0].id, msg.waMessageId]);
+    return;
+  }
+  await supabase.from("messages").insert({
+    lead_id: lead.id, direction: "out", body: msg.text, type: msg.type,
+    media_url: msg.mediaUrl || null, wa_message_id: msg.waMessageId, by_ai: false,
+  });
+}
+
+async function gelenMesajiIsle(msg) {
   try {
     // Meta aynı mesajı birden fazla kez gönderebilir (retry) — daha önce işlendiyse atla
     if (msg.waMessageId) {
@@ -179,6 +218,7 @@ app.post("/webhook", async (req, res) => {
         .from("messages").select("id").eq("wa_message_id", msg.waMessageId).maybeSingle();
       if (existing) return;
     }
+    if (msg.echo) return await echoKaydet(msg);
 
     // 1) Lead var mı, yoksa oluştur
     let { data: lead } = await supabase
@@ -187,7 +227,10 @@ app.post("/webhook", async (req, res) => {
     if (!lead) {
       const { data: created } = await supabase
         .from("leads")
-        .insert({ wa_id: msg.waId, name: msg.name, phone: msg.waId, stage: "yeni", source: detectSource(msg.referral) })
+        .insert(msg.kanal && msg.kanal !== "whatsapp"
+          ? { wa_id: msg.waId, kanal: msg.kanal, name: (await profilAdi(msg.waId)) || KANAL_KAYNAK[msg.kanal],
+              phone: null, stage: "yeni", source: KANAL_KAYNAK[msg.kanal] }
+          : { wa_id: msg.waId, name: msg.name, phone: msg.waId, stage: "yeni", source: detectSource(msg.referral) })
         .select().single();
       lead = created;
     }
@@ -195,7 +238,7 @@ app.post("/webhook", async (req, res) => {
     // 2) Mesajı kaydet
     await supabase.from("messages").insert({
       lead_id: lead.id, direction: "in", body: msg.text,
-      type: msg.type, media_url: msg.mediaId || null, wa_message_id: msg.waMessageId,
+      type: msg.type, media_url: msg.mediaId || msg.mediaUrl || null, wa_message_id: msg.waMessageId,
     });
     await supabase.from("leads")
       .update({ last_message_at: new Date().toISOString() })
@@ -204,9 +247,7 @@ app.post("/webhook", async (req, res) => {
     // 3) AI aktifse otomatik analiz + (mode'a göre) yanıt
     if (lead.ai_enabled) {
       // Veliye "yazıyor..." göstergesi göster (yanıt hazırlanırken)
-      if (msg.waMessageId) {
-        try { await sendTypingIndicator(msg.waMessageId); } catch (e) { console.error("Yazıyor göstergesi hatası:", e.message); }
-      }
+      try { await yaziyorGoster(msg); } catch (e) { console.error("Yazıyor göstergesi hatası:", e.message); }
 
       const { data: msgs } = await supabase
         .from("messages").select("*").eq("lead_id", lead.id).order("created_at");
@@ -226,7 +267,8 @@ app.post("/webhook", async (req, res) => {
       if (analysis) await applyAnalysis(lead, analysis);
 
       // yanıt
-      const reply = await generateReply(msgs);
+      const { data: guncel } = await supabase.from("leads").select("kanal, phone").eq("id", lead.id).single();
+      const reply = await generateReply(msgs, kanalNotu(guncel));
       if (lead.ai_mode === "auto") {
         await sendText(msg.waId, reply);
         await supabase.from("messages").insert({
@@ -236,11 +278,22 @@ app.post("/webhook", async (req, res) => {
         await supabase.from("leads").update({ ai_draft: reply }).eq("id", lead.id);
       }
     }
-    // TODO: panele realtime push (Supabase Realtime otomatik yapar)
   } catch (e) {
     console.error("Webhook işleme hatası:", e.message);
   }
-});
+}
+
+// Instagram/Messenger'da botun telefon numarası istemesi için yanıt üretimine eklenen not
+function kanalNotu(lead) {
+  const kanal = lead?.kanal || "whatsapp";
+  if (kanal === "whatsapp") return "";
+  const ad = kanal === "instagram" ? "Instagram" : "Facebook Messenger";
+  return lead.phone
+    ? `Bu görüşme ${ad} üzerinden yürüyor; velinin telefonu alındı (${lead.phone}).`
+    : `Bu görüşme ${ad} üzerinden yürüyor ve velinin telefon numarası henüz yok. Veli ilgi gösterdiğinde ` +
+      `(bölüm/kampüs sorduğunda, randevu ya da kayıt konuşulduğunda) kayıt danışmanımızın kendisini arayabilmesi ` +
+      `ve WhatsApp'tan bilgi gönderebilmesi için cep telefonu numarasını nazikçe rica et. Bir kez sor, ısrar etme.`;
+}
 
 // ============================================================
 // PANEL API
@@ -434,7 +487,7 @@ app.post("/api/leads/:id/analyze", async (req, res) => {
 app.post("/api/leads/:id/reply", async (req, res) => {
   const { data: lead } = await supabase.from("leads").select("*").eq("id", req.params.id).single();
   const { data: msgs } = await supabase.from("messages").select("*").eq("lead_id", req.params.id).order("created_at");
-  const reply = await generateReply(msgs);
+  const reply = await generateReply(msgs, kanalNotu(lead));
   if (lead.ai_mode === "auto") {
     await sendText(lead.wa_id, reply);
     await supabase.from("messages").insert({ lead_id: lead.id, direction: "out", body: reply, by_ai: true });
@@ -658,6 +711,7 @@ app.get("/api/export/leads", async (req, res) => {
   const ws = wb.addWorksheet("Görüşmeler");
   ws.columns = [
     { header: "Telefon", key: "phone", width: 16 },
+    { header: "Kanal", key: "kanal", width: 12 },
     { header: "Veli Adı Soyadı", key: "parent_name", width: 24 },
     { header: "Öğrenci Adı Soyadı", key: "student_name", width: 24 },
     { header: "İlçe", key: "district", width: 16 },
@@ -678,7 +732,8 @@ app.get("/api/export/leads", async (req, res) => {
     const apptDates = (l.appointments || []).map((a) => a.scheduled_at).filter(Boolean).sort();
     const lastAppt = apptDates[apptDates.length - 1];
     ws.addRow({
-      phone: l.wa_id || l.phone || "",
+      phone: l.phone || (kanalOf(l.wa_id) === "whatsapp" ? l.wa_id : "") || "",
+      kanal: { whatsapp: "WhatsApp", instagram: "Instagram", facebook: "Messenger" }[kanalOf(l.wa_id)],
       parent_name: l.parent_name || "",
       student_name: l.student_name || "",
       district: l.district || "",
@@ -804,6 +859,7 @@ async function checkAppointmentReminders() {
       .order("created_at", { ascending: false }).limit(1);
     const sonGelenZaman = sonGelen?.[0]?.created_at ? new Date(sonGelen[0].created_at).getTime() : 0;
     const pencereAcik = Date.now() - sonGelenZaman < 23 * 3600 * 1000;
+    if (!pencereAcik && kanalOf(lead.wa_id) !== "whatsapp") continue; // Instagram/Messenger'da şablon yok
     if (!pencereAcik) {
       const tarih = when.toLocaleDateString("tr-TR", { day: "numeric", month: "long", timeZone: "Europe/Istanbul" });
       const kampus = (lead.campus || "").trim() || "ilgili";
