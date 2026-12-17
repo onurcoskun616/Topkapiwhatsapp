@@ -53,6 +53,10 @@ async function j(path, opts = {}) {
 const withToken = (url) => `${url}${url.includes("?") ? "&" : "?"}token=${encodeURIComponent(token || "")}`;
 
 export const api = {
+  // Otomatik hatırlatmalar
+  getHatirlatmaAyar: () => j("/api/ayarlar/hatirlatma"),
+  saveHatirlatmaAyar: (ayar) => j("/api/ayarlar/hatirlatma", { method: "PUT", body: ayar }),
+  getHatirlatmalar: () => j("/api/hatirlatmalar"),
   listLeads: (params = {}) => {
     const q = new URLSearchParams(params).toString();
     return j(`/api/leads${q ? "?" + q : ""}`);

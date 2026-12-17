@@ -227,6 +227,7 @@ function normalizeLead(lead, messages = []) {
       byAI: m.by_ai,
       type: m.type || "text",
       mediaId: m.media_url || null,
+      hatirlatma: m.hatirlatma_turu || null,
     })),
     unread: 0,
     respMin: 5,
@@ -237,6 +238,7 @@ function normalizeLead(lead, messages = []) {
     district: lead.district || "",
     appointment: lead.appointment ? { id: lead.appointment.id, date: new Date(lead.appointment.scheduled_at), confirmed: lead.appointment.confirmed } : null,
     aiEnabled: lead.ai_enabled !== false,
+    hatirlatmaKapali: !!lead.hatirlatma_kapali,
     aiMode: lead.ai_mode || "draft",
     aiDraft: lead.ai_draft || "",
     lastDirection: lead.last_direction || null,
@@ -355,6 +357,7 @@ function App({ onLogout }) {
           </div>
           <button onClick={() => setTab("inbox")} style={tab==="inbox"?S.tabA:S.tab}><I n="inbox" size={15}/> <span className="hide-sm">Gelen Kutusu</span></button>
           <button onClick={() => setTab("reports")} style={tab==="reports"?S.tabA:S.tab}><I n="bars" size={15}/> <span className="hide-sm">Raporlar</span></button>
+          <button onClick={() => setTab("hatirlatma")} style={tab==="hatirlatma"?S.tabA:S.tab}><I n="clock" size={15}/> <span className="hide-sm">Hatırlatmalar</span></button>
           <button onClick={onLogout} style={S.tab} title="Oturumu kapat">Çıkış</button>
         </div>
       </header>
@@ -362,7 +365,9 @@ function App({ onLogout }) {
         ? <div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", color:"#64748b", fontSize:14 }}>Yükleniyor…</div>
         : tab==="inbox"
           ? <Inboxer convos={convos} update={update} setConvos={setConvos} activeId={activeId} setActiveId={setActiveId} isMobile={isMobile}/>
-          : <Reports/>}
+          : tab==="hatirlatma"
+            ? <Hatirlatmalar onAc={(id)=>{ setActiveId(id); setTab("inbox"); }}/>
+            : <Reports/>}
     </div>
   );
 }
@@ -596,6 +601,16 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
             <I n="bot" size={14}/> <span>{convo.aiMode==="auto"?"Otomatik":"Taslak"}</span>
           </button>
         )}
+        {/* Bu veliye otomatik hatırlatma */}
+        <button onClick={()=>{
+            const next = !convo.hatirlatmaKapali;
+            update(convo.id,{ hatirlatmaKapali:next });
+            api.updateLead(convo.id,{ hatirlatma_kapali:next }).catch(console.error);
+          }}
+          style={{ ...S.aiBtn, ...(convo.hatirlatmaKapali?{color:"#64748b",textDecoration:"line-through"}:{color:"#5eead4",borderColor:green}) }}
+          title={convo.hatirlatmaKapali?"Bu veliye otomatik hatırlatma gönderilmiyor (açmak için tıklayın)":"Bu veliye otomatik hatırlatma gönderilir (kapatmak için tıklayın)"}>
+          <I n="clock" size={14}/>
+        </button>
         <button onClick={()=>setPanel(panel==="info"?null:"info")} style={{ ...S.aiBtn, ...(panel==="info"?{background:"#13203a"}:{}) }} title="Detay & Etiket">
           <I n="tag" size={14}/>
         </button>
@@ -751,6 +766,7 @@ function ChatView({ convo, onSend, onSendMedia, update, onBack, isMobile }) {
         {convo.msgs.map((m, i) => (
           <div key={i} style={{ display:"flex", justifyContent: m.from==="out"?"flex-end":"flex-start" }}>
             <div style={{ ...S.bubble, ...(m.from==="out"?S.bubbleOut:S.bubbleIn) }}>
+              {m.hatirlatma && <div style={S.hatirlatmaEtiket}><I n="clock" size={11}/> {m.hatirlatma==="randevu"?"Randevu hatırlatması":"Takip hatırlatması"} · otomatik</div>}
               <MsgContent m={m}/>
               <span style={S.msgTime}>{m.time.toLocaleTimeString("tr-TR",{hour:"2-digit",minute:"2-digit"})}</span></div>
           </div>
@@ -995,7 +1011,98 @@ function Kpi({ i, l, v, c }) {
 }
 
 // ===================== STİLLER =====================
+// ===================== HATIRLATMALAR =====================
+function Hatirlatmalar({ onAc }) {
+  const [veri, setVeri] = useState(null);
+  const [form, setForm] = useState(null);
+  const [liste, setListe] = useState([]);
+  const [mesaj, setMesaj] = useState("");
+  const [kaydediliyor, setKaydediliyor] = useState(false);
+
+  useEffect(() => {
+    api.getHatirlatmaAyar().then((d) => { setVeri(d); setForm(d.ayar); }).catch((e) => setMesaj(e.message));
+    api.getHatirlatmalar().then(setListe).catch(console.error);
+  }, []);
+
+  if (!form) return <div style={{ flex:1, display:"flex", alignItems:"center", justifyContent:"center", color:"#64748b" }}>{mesaj || "Yükleniyor…"}</div>;
+  const kilitli = !veri.duzenleyebilir;
+  const alan = (k, v) => setForm((f) => ({ ...f, [k]: v }));
+
+  async function kaydet() {
+    setKaydediliyor(true); setMesaj("");
+    try {
+      const d = await api.saveHatirlatmaAyar(form);
+      setVeri(d); setForm(d.ayar); setMesaj("Kaydedildi. Yeni ayarlar bir sonraki kontrolde (en geç 10 dk) uygulanır.");
+    } catch (e) { setMesaj(e.message.replace(/^\d+\s*/, "")); }
+    finally { setKaydediliyor(false); }
+  }
+
+  const Anahtar = ({ k, etiket, aciklama }) => (
+    <label style={{ display:"flex", gap:10, alignItems:"flex-start", padding:"10px 0", cursor: kilitli?"default":"pointer" }}>
+      <input type="checkbox" checked={!!form[k]} disabled={kilitli} onChange={(e)=>alan(k, e.target.checked)} style={{ marginTop:3 }}/>
+      <span><b style={{ color:"#fff", fontSize:13.5 }}>{etiket}</b><br/><span style={{ fontSize:12, color:"#94a3b8" }}>{aciklama}</span></span>
+    </label>
+  );
+  const Sayi = ({ k, etiket, min, max, ek }) => (
+    <label style={{ display:"flex", alignItems:"center", gap:8, fontSize:13, color:"#cbd5e1" }}>
+      {etiket}
+      <input type="number" min={min} max={max} value={form[k]} disabled={kilitli}
+        onChange={(e)=>alan(k, e.target.value === "" ? "" : Number(e.target.value))}
+        style={{ ...S.loginInput, width:70, padding:"6px 8px" }}/>{ek}
+    </label>
+  );
+
+  return (
+    <div style={{ flex:1, overflowY:"auto", padding:"18px 16px" }}>
+      <div style={{ maxWidth:760, margin:"0 auto", display:"flex", flexDirection:"column", gap:16 }}>
+        {!veri.sunucuda_acik && (
+          <div style={{ ...S.aiOff, borderRadius:10 }}>Zamanlanmış işler sunucuda kapalı (BACKGROUND_JOBS=off). Buradaki ayarlar açılana kadar uygulanmaz.</div>
+        )}
+        <div style={S.hatirlatmaKart}>
+          <div style={{ fontWeight:800, color:"#fff", fontSize:15, marginBottom:4 }}>Otomatik hatırlatma ayarları</div>
+          <div style={{ fontSize:12, color:"#94a3b8", marginBottom:8 }}>
+            {kilitli ? "Bu ayarları yalnızca yöneticiler değiştirebilir." : "Tüm görüşmeler için geçerlidir. Tek bir veli için kapatmak isterseniz sohbet başlığındaki saat simgesini kullanın."}
+          </div>
+          {Anahtar({k:"takip_aktif", etiket:"Yanıt vermeyen veliye hatırlatma", aciklama:"Son mesajımıza yanıt gelmezse AI kısa bir hatırlatma yazar. Her görüşmede en fazla bir kez gönderilir; otomatik yanıtı kapalı, olumsuz ya da kayıt aşamasındaki görüşmelere gönderilmez."})}
+          <div style={{ paddingLeft:26, marginBottom:6 }}>{Sayi({ k:"takip_gecikme_saat", etiket:"Son mesajdan", min:1, max:20, ek:"saat sonra" })}</div>
+          {Anahtar({k:"randevu_aktif", etiket:"Randevu hatırlatması", aciklama:"Randevusu ertesi gün olan veliye randevu saatini hatırlatan bir mesaj gönderilir."})}
+          <div style={{ display:"flex", gap:12, flexWrap:"wrap", alignItems:"center", paddingTop:8, borderTop:"1px solid #1e293b", marginTop:6 }}>
+            <span style={{ fontSize:13, color:"#cbd5e1" }}>Sessiz saatler (mesaj gönderilmez):</span>
+            {Sayi({ k:"sessiz_baslangic", etiket:"", min:0, max:23, ek:":00 –" })}
+            {Sayi({ k:"sessiz_bitis", etiket:"", min:0, max:23, ek:":00" })}
+          </div>
+          {!kilitli && (
+            <div style={{ display:"flex", gap:10, alignItems:"center", marginTop:14 }}>
+              <button onClick={kaydet} disabled={kaydediliyor} style={{ ...S.tabA, padding:"8px 16px" }}>{kaydediliyor ? "Kaydediliyor…" : "Kaydet"}</button>
+              {veri.ayar._guncelleyen && <span style={{ fontSize:11.5, color:"#64748b" }}>Son değişiklik: {veri.ayar._guncelleyen} · {new Date(veri.ayar._guncelleme_tarihi).toLocaleString("tr-TR")}</span>}
+            </div>
+          )}
+          {mesaj && <div style={{ fontSize:12.5, color: mesaj.startsWith("Kaydedildi") ? "#10b981" : "#f87171", marginTop:8 }}>{mesaj}</div>}
+        </div>
+
+        <div style={S.hatirlatmaKart}>
+          <div style={{ fontWeight:800, color:"#fff", fontSize:15, marginBottom:8 }}>Son gönderilen hatırlatmalar</div>
+          {liste.length === 0 && <div style={{ fontSize:12.5, color:"#64748b" }}>Henüz otomatik hatırlatma gönderilmedi.</div>}
+          {liste.map((h) => (
+            <div key={h.id} onClick={()=>onAc(h.lead_id)} style={{ padding:"9px 0", borderTop:"1px solid #1e293b", cursor:"pointer" }}>
+              <div style={{ display:"flex", justifyContent:"space-between", gap:8, fontSize:12.5 }}>
+                <b style={{ color:"#fff" }}>{h.parent_name || h.name || h.wa_id}{h.campus ? ` · ${h.campus}` : ""}</b>
+                <span style={{ color:"#64748b", whiteSpace:"nowrap" }}>{new Date(h.created_at).toLocaleString("tr-TR",{ day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit" })}</span>
+              </div>
+              <div style={{ fontSize:12, color:"#94a3b8", marginTop:2 }}>
+                <span style={{ color: h.hatirlatma_turu==="randevu" ? gold : "#5eead4" }}>{h.hatirlatma_turu==="randevu" ? "Randevu" : "Takip"}</span> — {h.body.length > 140 ? h.body.slice(0,140) + "…" : h.body}
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 const S = {
+  hatirlatmaKart: { background:"#0a1020", border:"1px solid #1e293b", borderRadius:14, padding:"16px 18px" },
+  hatirlatmaEtiket: { fontSize:10.5, fontWeight:700, opacity:0.75, marginBottom:4, display:"flex", alignItems:"center", gap:4 },
   loginInput: { background:"#0f1729", border:"1px solid #1e293b", borderRadius:9, padding:"10px 12px", color:"#e2e8f0", fontSize:13.5, outline:"none", fontFamily:"inherit" },
   app: { background:"#070b14", color:"#e2e8f0", minHeight:"100vh", display:"flex", flexDirection:"column" },
   topbar: { display:"flex", justifyContent:"space-between", alignItems:"center", padding:"11px 16px", background:"#0a1020", borderBottom:"1px solid #1e293b", position:"sticky", top:0, zIndex:30 },

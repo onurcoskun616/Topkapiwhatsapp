@@ -142,3 +142,13 @@ alter table operators add column if not exists active boolean not null default t
 alter table operators add column if not exists last_login_at timestamptz;
 
 create index if not exists idx_messages_wa_id on messages(wa_message_id);
+
+-- Otomatik hatırlatma ayarları (panel → Hatırlatmalar). Sistem açılışta da oluşturur.
+create table if not exists ayarlar (
+  anahtar text primary key,
+  deger jsonb not null,
+  guncelleyen text,
+  guncelleme_tarihi timestamptz default now()
+);
+alter table messages add column if not exists hatirlatma_turu text;          -- 'takip' | 'randevu'
+alter table leads add column if not exists hatirlatma_kapali boolean not null default false;

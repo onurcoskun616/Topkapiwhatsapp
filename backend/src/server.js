@@ -11,6 +11,7 @@ import { supabase } from "./supabase.js";
 import { pool } from "./db.js";
 import { loginHandler, requireAuth } from "./auth.js";
 import { ayarlariBaslat, ayarDurumu, crmAyarlariAktifMi } from "./ayarlar.js";
+import { hatirlatmaTablolariniHazirla, ayarGetir, ayarKaydet, sessizSaatMi, sonHatirlatmalar } from "./hatirlatma.js";
 import { sendText, sendMedia, parseIncoming, getMediaInfo, downloadMedia, sendTypingIndicator } from "./whatsapp.js";
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
@@ -41,6 +42,7 @@ if (IS_PROD && !crmAyarlariAktifMi() && !process.env.WHATSAPP_APP_SECRET) {
   process.exit(1);
 }
 await ayarlariBaslat();
+await hatirlatmaTablolariniHazirla();
 if (IS_PROD && !process.env.WHATSAPP_APP_SECRET) {
   console.error("UYARI: Meta App Secret henüz yok; CRM Entegrasyonlar sayfasından girilene kadar webhook istekleri reddedilecek.");
 }
@@ -252,6 +254,27 @@ app.use("/api", (req, res, next) => requireAuth(req, res, next).catch((e) => {
 
 app.get("/api/auth/me", (req, res) => res.json({ operator: req.operator }));
 
+// ---------- Otomatik hatırlatma ayarları (panel → Hatırlatmalar) ----------
+app.get("/api/ayarlar/hatirlatma", async (req, res) => {
+  try {
+    res.json({ ayar: await ayarGetir(), sunucuda_acik: JOBS_ON, duzenleyebilir: req.operator.role === "admin" });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+app.put("/api/ayarlar/hatirlatma", async (req, res) => {
+  if (req.operator.role !== "admin") return res.status(403).json({ error: "Bu ayarı yalnızca yöneticiler değiştirebilir." });
+  try {
+    const ayar = await ayarKaydet(req.body || {}, req.operator.name || req.operator.email);
+    console.log(`Hatırlatma ayarları güncellendi (${req.operator.email})`);
+    res.json({ ayar, sunucuda_acik: JOBS_ON, duzenleyebilir: true });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+
+app.get("/api/hatirlatmalar", async (_req, res) => {
+  try { res.json(await sonHatirlatmalar(50)); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // Görüşme listesi (filtreler: campus, stage, since)
 app.get("/api/leads", async (req, res) => {
   let q = supabase.from("leads").select("*").order("last_message_at", { ascending: false });
@@ -313,7 +336,7 @@ app.put("/api/leads/:id/appointment", async (req, res) => {
 
 // Güncelle (aşama, bölüm, sınıf, ai_mode, ai_enabled)
 app.patch("/api/leads/:id", async (req, res) => {
-  const allowed = ["stage", "department", "grade", "ai_mode", "ai_enabled", "ai_evaluated", "campus", "source", "operator_id", "name", "parent_name", "student_name", "district"];
+  const allowed = ["stage", "department", "grade", "ai_mode", "ai_enabled", "ai_evaluated", "campus", "source", "operator_id", "name", "parent_name", "student_name", "district", "hatirlatma_kapali"];
   const patch = {};
   for (const k of allowed) if (k in req.body) patch[k] = req.body[k];
   const { data, error } = await supabase.from("leads").update(patch).eq("id", req.params.id).select().single();
@@ -640,17 +663,17 @@ app.get("/api/export/leads", async (req, res) => {
 // AI'ın son sorusuna/mesajına 2 saat boyunca cevap gelmezse, aynı soruyu
 // farklı bir ifadeyle tekrar hatırlatır. 22:00-08:00 (Türkiye saati)
 // arasında hatırlatma gönderilmez.
-const FOLLOW_UP_DELAY_MS = 2 * 60 * 60 * 1000;
 
 async function checkFollowUps() {
-  const turkeyHour = (new Date().getUTCHours() + 3) % 24;
-  if (turkeyHour >= 22 || turkeyHour < 8) return;
+  const ayar = await ayarGetir();
+  if (!ayar.takip_aktif || sessizSaatMi(ayar)) return;
 
-  const cutoff = new Date(Date.now() - FOLLOW_UP_DELAY_MS).toISOString();
+  const cutoff = new Date(Date.now() - ayar.takip_gecikme_saat * 60 * 60 * 1000).toISOString();
 
   const { data: leads } = await supabase
     .from("leads").select("id, wa_id, ai_enabled, stage")
     .eq("ai_enabled", true)
+    .eq("hatirlatma_kapali", false)
     .not("stage", "in", '("olumsuz","kayit")');
 
   for (const lead of leads || []) {
@@ -688,6 +711,7 @@ async function checkFollowUps() {
       await sendText(lead.wa_id, followUp);
       const { error: insErr } = await supabase.from("messages").insert({
         lead_id: lead.id, direction: "out", body: followUp, by_ai: true, follow_up_sent: true,
+        hatirlatma_turu: "takip",
       });
       if (insErr) console.error("Hatırlatma mesajı kayıt hatası:", lead.id, insErr.message);
       await supabase.from("leads").update({ last_message_at: new Date().toISOString() }).eq("id", lead.id);
@@ -701,7 +725,7 @@ async function checkFollowUps() {
 // sistemle birlikte çift mesaj gitmemesi için BACKGROUND_JOBS=off ile kapatılabilir.
 const JOBS_ON = process.env.BACKGROUND_JOBS !== "off";
 if (!JOBS_ON) console.warn("Zamanlanmış işler KAPALI (BACKGROUND_JOBS=off): hatırlatma mesajları gönderilmeyecek.");
-if (JOBS_ON) setInterval(checkFollowUps, 10 * 60 * 1000);
+if (JOBS_ON) setInterval(() => checkFollowUps().catch((e) => console.error("Hatırlatma işi hatası:", e.message)), 10 * 60 * 1000);
 
 // ============================================================
 // RANDEVU HATIRLATMA OTOMASYONU
@@ -709,20 +733,20 @@ if (JOBS_ON) setInterval(checkFollowUps, 10 * 60 * 1000);
 // Yarın için planlanmış, henüz hatırlatma gönderilmemiş randevular için
 // veliye WhatsApp üzerinden hatırlatma mesajı gönderir.
 async function checkAppointmentReminders() {
-  const turkeyHour = (new Date().getUTCHours() + 3) % 24;
-  if (turkeyHour >= 22 || turkeyHour < 8) return;
+  const ayar = await ayarGetir();
+  if (!ayar.randevu_aktif || sessizSaatMi(ayar)) return;
 
   const start = new Date(); start.setDate(start.getDate() + 1); start.setHours(0, 0, 0, 0);
   const end = new Date(start); end.setHours(23, 59, 59, 999);
 
   const { data: appts } = await supabase
-    .from("appointments").select("*, leads(wa_id, parent_name, name, campus)")
+    .from("appointments").select("*, leads(wa_id, parent_name, name, campus, hatirlatma_kapali)")
     .eq("reminder_sent", false)
     .gte("scheduled_at", start.toISOString()).lte("scheduled_at", end.toISOString());
 
   for (const appt of appts || []) {
     const lead = appt.leads;
-    if (!lead?.wa_id) continue;
+    if (!lead?.wa_id || lead.hatirlatma_kapali) continue;
 
     const when = new Date(appt.scheduled_at);
     const saat = when.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" });
@@ -745,6 +769,7 @@ async function checkAppointmentReminders() {
       await sendText(lead.wa_id, text);
       await supabase.from("messages").insert({
         lead_id: appt.lead_id, direction: "out", body: text, by_ai: true,
+        hatirlatma_turu: "randevu",
       });
       await supabase.from("appointments").update({ reminder_sent: true }).eq("id", appt.id);
     } catch (e) {
@@ -753,7 +778,7 @@ async function checkAppointmentReminders() {
   }
 }
 
-if (JOBS_ON) setInterval(checkAppointmentReminders, 30 * 60 * 1000);
+if (JOBS_ON) setInterval(() => checkAppointmentReminders().catch((e) => console.error("Randevu hatırlatma işi hatası:", e.message)), 30 * 60 * 1000);
 
 // ============================================================
 // PANEL (statik dosyalar) — panel ve API aynı adresten sunulur
