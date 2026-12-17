@@ -12,7 +12,7 @@ import { pool } from "./db.js";
 import { loginHandler, requireAuth } from "./auth.js";
 import { ayarlariBaslat, ayarDurumu, crmAyarlariAktifMi } from "./ayarlar.js";
 import { hatirlatmaTablolariniHazirla, ayarGetir, ayarKaydet, sessizSaatMi, sonHatirlatmalar } from "./hatirlatma.js";
-import { sendText, sendMedia, parseIncoming, getMediaInfo, downloadMedia, sendTypingIndicator } from "./whatsapp.js";
+import { sendTemplate, sendText, sendMedia, parseIncoming, getMediaInfo, downloadMedia, sendTypingIndicator } from "./whatsapp.js";
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
 import { crmTablolariniHazirla, crmSenkronla, devriIsle } from "./crm.js";
@@ -775,6 +775,8 @@ if (JOBS_ON) setInterval(() => checkFollowUps().catch((e) => console.error("Hat�
 // ============================================================
 // Yarın için planlanmış, henüz hatırlatma gönderilmemiş randevular için
 // veliye WhatsApp üzerinden hatırlatma mesajı gönderir.
+const RANDEVU_SABLONU = process.env.RANDEVU_SABLONU || "randevu_hatirlatma";
+
 async function checkAppointmentReminders() {
   const ayar = await ayarGetir();
   if (!ayar.randevu_aktif || sessizSaatMi(ayar)) return;
@@ -794,6 +796,33 @@ async function checkAppointmentReminders() {
     const when = new Date(appt.scheduled_at);
     const saat = when.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" });
     const adSoyad = lead.parent_name || lead.name || "";
+
+    // WhatsApp, velinin son mesajından 24 saat geçtiyse serbest metne izin vermez;
+    // bu durumda Meta onaylı "randevu_hatirlatma" şablonu gönderilir.
+    const { data: sonGelen } = await supabase
+      .from("messages").select("created_at").eq("lead_id", appt.lead_id).eq("direction", "in")
+      .order("created_at", { ascending: false }).limit(1);
+    const sonGelenZaman = sonGelen?.[0]?.created_at ? new Date(sonGelen[0].created_at).getTime() : 0;
+    const pencereAcik = Date.now() - sonGelenZaman < 23 * 3600 * 1000;
+    if (!pencereAcik) {
+      const tarih = when.toLocaleDateString("tr-TR", { day: "numeric", month: "long", timeZone: "Europe/Istanbul" });
+      const kampus = (lead.campus || "").trim() || "ilgili";
+      const ad = adSoyad.trim() || "Sayın Velimiz";
+      const govde = `Merhaba ${ad}, Topkapı Okulları ${kampus} kampüsündeki randevunuz ${tarih} saat ${saat}'te. ` +
+        `Sizi bekliyoruz. Değişiklik için bu mesaja yanıt verebilirsiniz.`;
+      try {
+        const sonuc = await sendTemplate(lead.wa_id, RANDEVU_SABLONU, "tr", [ad, kampus, tarih, saat]);
+        await supabase.from("messages").insert({
+          lead_id: appt.lead_id, direction: "out", body: govde, by_ai: true,
+          hatirlatma_turu: "randevu", wa_message_id: sonuc?.messages?.[0]?.id || null,
+        });
+        await supabase.from("appointments").update({ reminder_sent: true }).eq("id", appt.id);
+      } catch (e) {
+        console.error("Randevu hatırlatma şablonu gönderilemedi:", appt.id, e.message);
+      }
+      continue;
+    }
+
     const fallbackText =
       `Sayın ${adSoyad}, yarın saat ${saat} için ${lead.campus || "kampüsümüzde"} ` +
       `planladığımız görüşme/ziyaret randevunuzu hatırlatmak isteriz. ` +

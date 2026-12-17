@@ -43,7 +43,7 @@ export async function sendMedia(toWaId, type, link, caption) {
 }
 
 // Onaylı şablon mesajı gönder (24 saat penceresi DIŞINDA tek yol budur)
-export async function sendTemplate(toWaId, templateName, langCode = "tr") {
+export async function sendTemplate(toWaId, templateName, langCode = "tr", bodyParams = []) {
   const res = await fetch(`${API}/${process.env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
     method: "POST",
     headers: {
@@ -54,7 +54,13 @@ export async function sendTemplate(toWaId, templateName, langCode = "tr") {
       messaging_product: "whatsapp",
       to: toWaId,
       type: "template",
-      template: { name: templateName, language: { code: langCode } },
+      template: {
+        name: templateName,
+        language: { code: langCode },
+        ...(bodyParams.length
+          ? { components: [{ type: "body", parameters: bodyParams.map((t) => ({ type: "text", text: String(t) })) }] }
+          : {}),
+      },
     }),
   });
   if (!res.ok) throw new Error(`Template gönderim hatası: ${res.status} ${await res.text()}`);
