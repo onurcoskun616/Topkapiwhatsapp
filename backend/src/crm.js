@@ -149,3 +149,15 @@ export async function devriIsle(lead, sebep) {
     return null;
   }
 }
+
+// İçerik Takvimi: zamanı gelen onaylı gönderileri CRM'in Instagram/Facebook'a
+// yayınlamasını tetikler (CRM'de zamanlayıcı olmadığı için bu sunucu çağırır).
+export async function icerikYayiniTetikle() {
+  if (!crmBagliMi()) return;
+  try {
+    const sonuc = await crmIstek("/api/ajan/icerik-yayinla/", { method: "POST" });
+    if (sonuc.yayinlandi || sonuc.hata) console.log("İçerik yayını:", JSON.stringify(sonuc));
+  } catch (e) {
+    console.error("İçerik yayını tetiklenemedi:", e.message);
+  }
+}
