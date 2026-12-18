@@ -235,11 +235,12 @@ async function gelenMesajiIsle(msg) {
     if (msg.echo) return await echoKaydet(msg);
 
     // 1) Lead var mı, yoksa oluştur
-    let { data: lead } = await supabase
-      .from("leads").select("*").eq("wa_id", msg.waId).single();
+    let { data: lead, error: bulmaHatasi } = await supabase
+      .from("leads").select("*").eq("wa_id", msg.waId).maybeSingle();
+    if (bulmaHatasi) console.error("Görüşme aranamadı:", msg.waId, bulmaHatasi.message);
 
     if (!lead) {
-      const { data: created } = await supabase
+      const { data: created, error: olusturmaHatasi } = await supabase
         .from("leads")
         .insert(msg.kanal && msg.kanal !== "whatsapp"
           ? { wa_id: msg.waId, kanal: msg.kanal, name: (await profilAdi(msg.waId)) || KANAL_KAYNAK[msg.kanal],
@@ -248,7 +249,14 @@ async function gelenMesajiIsle(msg) {
           : { wa_id: msg.waId, name: msg.name, phone: msg.waId, stage: "yeni", source: detectSource(msg.referral),
               ...reklamBilgisi(msg.referral) })
         .select().single();
-      lead = created;
+      if (olusturmaHatasi) {
+        console.error("Görüşme oluşturulamadı:", msg.waId, olusturmaHatasi.message);
+        // Aynı numara için kayıt zaten varsa (eşzamanlı mesaj) onu kullan
+        ({ data: lead } = await supabase.from("leads").select("*").eq("wa_id", msg.waId).maybeSingle());
+      } else {
+        lead = created;
+      }
+      if (!lead) return;
     }
 
     // 2) Mesajı kaydet
