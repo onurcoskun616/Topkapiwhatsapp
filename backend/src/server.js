@@ -17,7 +17,7 @@ import { sendText, sendMedia, yaziyorGoster, parseSosyal, profilAdi, sayfayiAbon
 import { analyzeConversation, generateReply, generateFollowUp, generateAppointmentReminder } from "./openai.js";
 import { matchFaq } from "./faq.js";
 import { yorumTablolariniHazirla, parseYorumlar, yorumuIsle, yorumYanitla, yorumYoksay, yorumListesi, yorumAyarGetir, yorumAyarKaydet } from "./yorumlar.js";
-import { crmTablolariniHazirla, crmSenkronla, devriIsle, icerikYayiniTetikle } from "./crm.js";
+import { crmTablolariniHazirla, crmSenkronla, devriIsle, icerikYayiniTetikle, haftalikOzetTetikle } from "./crm.js";
 import ExcelJS from "exceljs";
 import multer from "multer";
 
@@ -946,6 +946,7 @@ async function checkAppointmentReminders() {
 }
 
 if (JOBS_ON) setInterval(icerikYayiniTetikle, 5 * 60 * 1000);
+if (JOBS_ON) setInterval(haftalikOzetTetikle, 60 * 60 * 1000);
 if (JOBS_ON) setInterval(() => checkAppointmentReminders().catch((e) => console.error("Randevu hatırlatma işi hatası:", e.message)), 30 * 60 * 1000);
 
 // ============================================================

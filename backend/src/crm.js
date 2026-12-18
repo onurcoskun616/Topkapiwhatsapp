@@ -166,3 +166,14 @@ export async function icerikYayiniTetikle() {
     console.error("İçerik yayını tetiklenemedi:", e.message);
   }
 }
+
+// Haftalık pazarlama özeti: CRM, Pazartesi 08:00'den sonra ilk çağrıda geçen haftanın özetini üretir.
+export async function haftalikOzetTetikle() {
+  if (!crmBagliMi()) return;
+  try {
+    const sonuc = await crmIstek("/api/ajan/haftalik-ozet/", { method: "POST" });
+    if (sonuc.durum === "baslatildi") console.log("Haftalık pazarlama özeti başlatıldı.");
+  } catch (e) {
+    console.error("Haftalık özet tetiklenemedi:", e.message);
+  }
+}
